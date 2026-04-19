@@ -6,23 +6,53 @@ import {
   useState,
   type ReactNode,
 } from "react";
-import { analyzeFile, fetchDefaults, inspectFile } from "./lib/api";
+import {
+  analyzeFile,
+  analyzeInstallation,
+  computeTransition,
+  fetchDefaults,
+  fetchReference,
+  inspectFile,
+} from "./lib/api";
 import type {
   AnalysisResponse,
   DataColumn,
   DefaultsResponse,
+  ExperimentConfig,
   InspectionResponse,
+  InstallationAnalysisResponse,
+  Markers,
+  PickingMode,
   PlotSettingsPayload,
+  ReferenceResponse,
   SetupPayload,
+  TransitionResult,
 } from "./lib/types";
 import { ChartPanel } from "./components/ChartPanel";
-import { Modal } from "./components/Modal";
+import { ExperimentDropdown } from "./components/ExperimentDropdown";
+import { PickingStrip } from "./components/PickingStrip";
+import { TransitionPanel } from "./components/TransitionPanel";
 import { useTheme } from "./lib/theme";
 
-type TabId = "data" | "solubility";
-type SectionId = "file" | "schema" | "setup" | "plot";
+type TabId = "hydrate" | "data" | "solubility";
+type MenuId = "file" | "schema" | "setup" | "plot" | "experiment";
 
-const SIDEBAR_STATE_KEY = "thermoviz:sidebar";
+const EMPTY_EXPERIMENT: ExperimentConfig = {
+  installation: null,
+  gas: null,
+  gas_fraction_a: null,
+  promoter: null,
+  electrolyte: null,
+  electrolyte_mass_fraction: null,
+  method: null,
+  reactor_volume_m3: null,
+  stoichiometric_number: null,
+  m_s_g: null,
+  m_g_g: null,
+};
+
+const EMPTY_MARKERS: Markers = { ini: null, fin: null };
+
 const PREVIEW_STATE_KEY = "thermoviz:preview";
 
 const pressureDisplayOptions = [
@@ -87,14 +117,14 @@ const IconDownload = ({ size = 13 }) => (
   </svg>
 );
 
-const IconFile = ({ size = 16 }) => (
+const IconFile = ({ size = 14 }) => (
   <svg width={size} height={size} viewBox="0 0 24 24" {...iconProps}>
     <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z" />
     <polyline points="14 2 14 8 20 8" />
   </svg>
 );
 
-const IconSchema = ({ size = 16 }) => (
+const IconSchema = ({ size = 14 }) => (
   <svg width={size} height={size} viewBox="0 0 24 24" {...iconProps}>
     <rect x="3" y="3" width="7" height="7" rx="1" />
     <rect x="14" y="3" width="7" height="7" rx="1" />
@@ -103,39 +133,35 @@ const IconSchema = ({ size = 16 }) => (
   </svg>
 );
 
-const IconBeaker = ({ size = 16 }) => (
+const IconBeaker = ({ size = 14 }) => (
   <svg width={size} height={size} viewBox="0 0 24 24" {...iconProps}>
     <path d="M9 3h6M10 3v6.5L4.5 19a2 2 0 0 0 1.7 3h11.6a2 2 0 0 0 1.7-3L14 9.5V3" />
     <path d="M7 14h10" />
   </svg>
 );
 
-const IconChart = ({ size = 16 }) => (
+const IconChart = ({ size = 14 }) => (
   <svg width={size} height={size} viewBox="0 0 24 24" {...iconProps}>
     <line x1="3" y1="20" x2="21" y2="20" />
     <polyline points="4 15 9 10 13 14 20 7" />
   </svg>
 );
 
-const IconChevronLeft = ({ size = 14 }) => (
+const IconFlask = ({ size = 14 }) => (
   <svg width={size} height={size} viewBox="0 0 24 24" {...iconProps}>
-    <polyline points="15 6 9 12 15 18" />
+    <path d="M14 2v6l5 11a2 2 0 0 1-1.8 3H6.8A2 2 0 0 1 5 19l5-11V2" />
+    <path d="M10 2h4" />
+    <circle cx="12" cy="16" r="1" />
   </svg>
 );
 
-const IconChevronRight = ({ size = 14 }) => (
-  <svg width={size} height={size} viewBox="0 0 24 24" {...iconProps}>
-    <polyline points="9 6 15 12 9 18" />
-  </svg>
-);
-
-const IconChevronDown = ({ size = 13 }) => (
+const IconChevronDown = ({ size = 12 }) => (
   <svg width={size} height={size} viewBox="0 0 24 24" {...iconProps}>
     <polyline points="6 9 12 15 18 9" />
   </svg>
 );
 
-const IconChevronUp = ({ size = 13 }) => (
+const IconChevronUp = ({ size = 12 }) => (
   <svg width={size} height={size} viewBox="0 0 24 24" {...iconProps}>
     <polyline points="18 15 12 9 6 15" />
   </svg>
@@ -186,31 +212,38 @@ export default function App() {
   const [analysis, setAnalysis] = useState<AnalysisResponse | null>(null);
   const [setup, setSetup] = useState<SetupPayload | null>(null);
   const [plotSettings, setPlotSettings] = useState<PlotSettingsPayload | null>(null);
-  const [activeTab, setActiveTab] = useState<TabId>("data");
+  const [activeTab, setActiveTab] = useState<TabId>("hydrate");
   const [activeChartId, setActiveChartId] = useState<string>("");
   const [isInspecting, setIsInspecting] = useState(false);
   const [isAnalyzing, setIsAnalyzing] = useState(false);
   const [error, setError] = useState<string>("");
-  const [schemaModalOpen, setSchemaModalOpen] = useState(false);
-  const [setupModalOpen, setSetupModalOpen] = useState(false);
-  const [plotModalOpen, setPlotModalOpen] = useState(false);
+  const [openMenu, setOpenMenu] = useState<MenuId | null>(null);
   const [isDragover, setIsDragover] = useState(false);
-  const [sidebarCollapsed, setSidebarCollapsed] = useState(() =>
-    readStoredBool(SIDEBAR_STATE_KEY, false),
-  );
   const [previewOpen, setPreviewOpen] = useState(() =>
     readStoredBool(PREVIEW_STATE_KEY, false),
   );
 
-  const fileInputRef = useRef<HTMLInputElement>(null);
+  // ─── Hydrate-formation flow (ТЗ §1–§7) ──────────────────────
+  const [reference, setReference] = useState<ReferenceResponse | null>(null);
+  const [experiment, setExperiment] =
+    useState<ExperimentConfig>(EMPTY_EXPERIMENT);
+  const [installationAnalysis, setInstallationAnalysis] =
+    useState<InstallationAnalysisResponse | null>(null);
+  const [markers, setMarkers] = useState<Markers>(EMPTY_MARKERS);
+  const [pickingMode, setPickingMode] = useState<PickingMode>(null);
+  const [transitionResult, setTransitionResult] =
+    useState<TransitionResult | null>(null);
+  const [transitionError, setTransitionError] = useState<string>("");
+  const [isComputingTransition, setIsComputingTransition] = useState(false);
 
-  const activeCharts = useMemo(
-    () =>
-      activeTab === "data"
-        ? analysis?.data_charts ?? []
-        : analysis?.solubility_charts ?? [],
-    [activeTab, analysis],
-  );
+  const fileInputRef = useRef<HTMLInputElement>(null);
+  const menubarRef = useRef<HTMLDivElement>(null);
+
+  const activeCharts = useMemo(() => {
+    if (activeTab === "hydrate") return installationAnalysis?.charts ?? [];
+    if (activeTab === "data") return analysis?.data_charts ?? [];
+    return analysis?.solubility_charts ?? [];
+  }, [activeTab, analysis, installationAnalysis]);
   const activeChart =
     activeCharts.find((c) => c.id === activeChartId) ?? activeCharts[0] ?? null;
 
@@ -222,6 +255,9 @@ export default function App() {
         setPlotSettings(payload.plot_settings);
       })
       .catch((e) => setError(String(e)));
+    fetchReference()
+      .then(setReference)
+      .catch((e) => setError(String(e)));
   }, []);
 
   useEffect(() => {
@@ -231,18 +267,42 @@ export default function App() {
     }
   }, [activeCharts, activeChartId]);
 
+  // Cancel picking when leaving the hydrate tab.
   useEffect(() => {
-    localStorage.setItem(SIDEBAR_STATE_KEY, sidebarCollapsed ? "1" : "0");
-  }, [sidebarCollapsed]);
+    if (activeTab !== "hydrate") setPickingMode(null);
+  }, [activeTab]);
 
   useEffect(() => {
     localStorage.setItem(PREVIEW_STATE_KEY, previewOpen ? "1" : "0");
   }, [previewOpen]);
 
+  // Close dropdown on outside click / Escape
+  useEffect(() => {
+    if (!openMenu) return;
+    function onKey(e: KeyboardEvent) {
+      if (e.key === "Escape") setOpenMenu(null);
+    }
+    function onClick(e: MouseEvent) {
+      const t = e.target as HTMLElement;
+      if (!t.closest(".menu-wrap")) setOpenMenu(null);
+    }
+    document.addEventListener("keydown", onKey);
+    document.addEventListener("mousedown", onClick);
+    return () => {
+      document.removeEventListener("keydown", onKey);
+      document.removeEventListener("mousedown", onClick);
+    };
+  }, [openMenu]);
+
   const processFile = useCallback(async (file: File) => {
     setSelectedFile(file);
     setInspection(null);
     setAnalysis(null);
+    setInstallationAnalysis(null);
+    setMarkers(EMPTY_MARKERS);
+    setPickingMode(null);
+    setTransitionResult(null);
+    setTransitionError("");
     setError("");
     setIsInspecting(true);
     try {
@@ -280,12 +340,43 @@ export default function App() {
   }
 
   const handleAnalyze = useCallback(async () => {
-    if (!selectedFile || !setup || !plotSettings) {
-      setError("Сначала выберите файл и проверьте схему.");
+    if (!selectedFile) {
+      setError("Сначала выберите файл.");
       return;
     }
     setIsAnalyzing(true);
     setError("");
+    setOpenMenu(null);
+
+    if (activeTab === "hydrate") {
+      if (!experiment.installation) {
+        setError("Выберите установку в меню «Эксперимент».");
+        setIsAnalyzing(false);
+        return;
+      }
+      try {
+        const result = await analyzeInstallation(
+          selectedFile,
+          experiment.installation,
+        );
+        setInstallationAnalysis(result);
+        setMarkers(EMPTY_MARKERS);
+        setTransitionResult(null);
+        setTransitionError("");
+        setActiveChartId((cur) => cur || result.charts[0]?.id || "");
+      } catch (e) {
+        setError(String(e));
+      } finally {
+        setIsAnalyzing(false);
+      }
+      return;
+    }
+
+    if (!setup || !plotSettings) {
+      setError("Сначала выберите файл и проверьте схему.");
+      setIsAnalyzing(false);
+      return;
+    }
     try {
       const result = await analyzeFile(selectedFile, setup, plotSettings);
       setAnalysis(result);
@@ -295,7 +386,83 @@ export default function App() {
     } finally {
       setIsAnalyzing(false);
     }
-  }, [selectedFile, setup, plotSettings]);
+  }, [activeTab, experiment.installation, selectedFile, setup, plotSettings]);
+
+  // ─── Auto-compute §7 when both markers & required config are ready ──
+  const isExperimentReady =
+    experiment.installation !== null &&
+    experiment.gas !== null &&
+    experiment.method !== null &&
+    experiment.reactor_volume_m3 !== null &&
+    experiment.stoichiometric_number !== null &&
+    experiment.m_s_g !== null &&
+    experiment.m_g_g !== null;
+
+  useEffect(() => {
+    if (
+      !installationAnalysis ||
+      !markers.ini ||
+      !markers.fin ||
+      !isExperimentReady
+    ) {
+      return;
+    }
+    let cancelled = false;
+    setIsComputingTransition(true);
+    setTransitionError("");
+    computeTransition(
+      installationAnalysis.file_token,
+      experiment,
+      { timestamp_iso: markers.ini },
+      { timestamp_iso: markers.fin },
+    )
+      .then((res) => {
+        if (cancelled) return;
+        setTransitionResult(res);
+      })
+      .catch((e) => {
+        if (cancelled) return;
+        setTransitionError(String(e));
+        setTransitionResult(null);
+      })
+      .finally(() => {
+        if (!cancelled) setIsComputingTransition(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [installationAnalysis, markers, experiment, isExperimentReady]);
+
+  const handlePick = useCallback(
+    (timestampIso: string) => {
+      if (!pickingMode) return;
+      setMarkers((cur) => ({ ...cur, [pickingMode]: timestampIso }));
+      setPickingMode(null);
+    },
+    [pickingMode],
+  );
+
+  const handleResetMarker = useCallback((kind: "ini" | "fin") => {
+    setMarkers((cur) => ({ ...cur, [kind]: null }));
+    setTransitionResult(null);
+    setTransitionError("");
+  }, []);
+
+  const handleResetAllMarkers = useCallback(() => {
+    setMarkers(EMPTY_MARKERS);
+    setPickingMode(null);
+    setTransitionResult(null);
+    setTransitionError("");
+  }, []);
+
+  const handleExperimentChange = useCallback(
+    (patch: Partial<ExperimentConfig>) => {
+      setExperiment((cur) => ({ ...cur, ...patch }));
+      setTransitionResult(null);
+      setTransitionError("");
+    },
+    [],
+  );
 
   useEffect(() => {
     function onKey(e: KeyboardEvent) {
@@ -309,9 +476,6 @@ export default function App() {
       } else if (mod && e.key.toLowerCase() === "d") {
         e.preventDefault();
         toggleTheme();
-      } else if (mod && e.key.toLowerCase() === "b") {
-        e.preventDefault();
-        setSidebarCollapsed((c) => !c);
       }
     }
     document.addEventListener("keydown", onKey);
@@ -364,87 +528,159 @@ export default function App() {
     typeof navigator !== "undefined" && /mac/i.test(navigator.platform);
   const modKey = isMac ? "⌘" : "Ctrl";
 
-  // Summaries for icon-rail tooltips
-  const railItems: {
-    id: SectionId;
+  // ─── Menu definitions ───────────────────────────────────────────
+  type MenuDef = {
+    id: MenuId;
     label: string;
-    summary: string;
     icon: ReactNode;
-    onClick: () => void;
-    active?: boolean;
-  }[] = [
+    badge?: ReactNode;
+    status?: "ok" | "idle";
+    dropdownClass?: string;
+  };
+
+  const experimentInstallationLabel = experiment.installation
+    ? reference?.installations.find((i) => i.key === experiment.installation)
+        ?.label ?? experiment.installation
+    : null;
+
+  const baseMenus: MenuDef[] = [
     {
       id: "file",
       label: "Файл",
-      summary: selectedFile
-        ? `${selectedFile.name}${
-            inspection
-              ? ` · ${inspection.columns.length} кол. · ${inspection.preview_rows.length} стр.`
-              : ""
-          }`
-        : "Файл не выбран",
-      icon: <IconFile size={16} />,
-      onClick: () => fileInputRef.current?.click(),
-      active: !!selectedFile,
+      icon: <IconFile size={14} />,
+      badge: selectedFile ? (
+        <span className="menu-btn__filename">{selectedFile.name}</span>
+      ) : undefined,
+      status: selectedFile ? "ok" : "idle",
     },
+  ];
+
+  const hydrateMenus: MenuDef[] = [
+    {
+      id: "experiment",
+      label: "Эксперимент",
+      icon: <IconFlask size={14} />,
+      badge: experimentInstallationLabel ? (
+        <span className="menu-btn__meta">{experimentInstallationLabel}</span>
+      ) : undefined,
+      status: isExperimentReady ? "ok" : "idle",
+      dropdownClass: "menu-dropdown--wide",
+    },
+  ];
+
+  const legacyMenus: MenuDef[] = [
     {
       id: "schema",
-      label: "Схема данных",
-      summary: setup
-        ? `Время: ${setup.time_column || "—"} · ${setup.data_columns.length} кол.`
-        : "—",
-      icon: <IconSchema size={16} />,
-      onClick: () => setSchemaModalOpen(true),
+      label: "Схема",
+      icon: <IconSchema size={14} />,
+      badge: setup ? (
+        <span className="menu-btn__count">{setup.data_columns.length}</span>
+      ) : undefined,
     },
     {
       id: "setup",
       label: "Установка",
-      summary: setup
-        ? `${setup.vessel_volume_ml} / ${setup.water_volume_ml} мл · ${setup.pressure_unit} · ×${setup.pressure_coefficient}`
-        : "—",
-      icon: <IconBeaker size={16} />,
-      onClick: () => setSetupModalOpen(true),
+      icon: <IconBeaker size={14} />,
+      badge: setup ? (
+        <span className="menu-btn__meta">
+          {setup.vessel_volume_ml}/{setup.water_volume_ml}
+        </span>
+      ) : undefined,
     },
     {
       id: "plot",
       label: "Графики",
-      summary: plotSettings
-        ? `${
-            pressureDisplayOptions.find(
-              (o) => o.value === plotSettings.pressure_display_unit,
-            )?.label ?? "—"
-          } · ×${plotSettings.signal_downsample_factor} · ${plotSettings.line_width} px`
-        : "—",
-      icon: <IconChart size={16} />,
-      onClick: () => setPlotModalOpen(true),
+      icon: <IconChart size={14} />,
+      badge: plotSettings ? (
+        <span className="menu-btn__meta">
+          {pressureDisplayOptions.find(
+            (o) => o.value === plotSettings.pressure_display_unit,
+          )?.label?.replace("Как в установке", "по установке") ?? "—"}
+        </span>
+      ) : undefined,
+      dropdownClass: "menu-dropdown--wide",
     },
   ];
 
+  const menus: MenuDef[] =
+    activeTab === "hydrate"
+      ? [...baseMenus, ...hydrateMenus]
+      : [...baseMenus, ...legacyMenus];
+
+  function toggleMenu(id: MenuId) {
+    setOpenMenu((cur) => (cur === id ? null : id));
+  }
+
   return (
-    <div className={`app-shell${sidebarCollapsed ? " app-shell--rail" : ""}`}>
-      {/* ─── Topbar ─────────────────────────────────────────────── */}
+    <div className="app-shell">
+      {/* ─── Topbar with menu dropdowns ────────────────────────── */}
       <header className="topbar">
-        <div className="topbar__brand">
-          <button
-            className="btn btn-ghost btn-icon sidebar-toggle"
-            onClick={() => setSidebarCollapsed((c) => !c)}
-            title={`${sidebarCollapsed ? "Развернуть" : "Свернуть"} панель (${modKey}+B)`}
-            aria-label="Переключить сайдбар"
-          >
-            {sidebarCollapsed ? <IconChevronRight size={14} /> : <IconChevronLeft size={14} />}
-          </button>
-          <span className="topbar__mark">ThermoViz</span>
+        <div className="topbar__left">
+          <div className="topbar__brand">
+            <span className="topbar__glyph" aria-hidden />
+            <span className="topbar__mark">ThermoViz</span>
+          </div>
+
+          <div className="topbar__divider" aria-hidden />
+
+          <nav className="menubar" ref={menubarRef} aria-label="Панель управления">
+            {menus.map((m) => {
+              const isOpen = openMenu === m.id;
+              return (
+                <div key={m.id} className="menu-wrap">
+                  <button
+                    className={`menu-btn${isOpen ? " is-open" : ""}${
+                      m.status === "ok" ? " is-ready" : ""
+                    }`}
+                    onClick={() => toggleMenu(m.id)}
+                    aria-expanded={isOpen}
+                    aria-haspopup="true"
+                  >
+                    <span className="menu-btn__icon">{m.icon}</span>
+                    <span className="menu-btn__label">{m.label}</span>
+                    {m.badge}
+                    <span className="menu-btn__caret">
+                      {isOpen ? <IconChevronUp size={11} /> : <IconChevronDown size={11} />}
+                    </span>
+                  </button>
+
+                  {isOpen && (
+                    <div
+                      className={`menu-dropdown${
+                        m.dropdownClass ? " " + m.dropdownClass : ""
+                      }`}
+                      role="dialog"
+                    >
+                      <div className="menu-dropdown__arrow" aria-hidden />
+                      {m.id === "file" && renderFileDropdown()}
+                      {m.id === "schema" && renderSchemaDropdown()}
+                      {m.id === "setup" && renderSetupDropdown()}
+                      {m.id === "plot" && renderPlotDropdown()}
+                      {m.id === "experiment" && (
+                        <ExperimentDropdown
+                          reference={reference}
+                          config={experiment}
+                          onChange={handleExperimentChange}
+                        />
+                      )}
+                    </div>
+                  )}
+                </div>
+              );
+            })}
+          </nav>
         </div>
 
         <div className="topbar__actions">
-          <div className={`file-chip ${selectedFile ? "file-chip--active" : ""}`}>
-            <span className="file-chip__dot" aria-hidden />
-            {selectedFile ? selectedFile.name : "Файл не выбран"}
-          </div>
-
           <button
             className="btn btn-analyze"
-            disabled={!selectedFile || isAnalyzing || !setup || !plotSettings}
+            disabled={
+              !selectedFile ||
+              isAnalyzing ||
+              (activeTab === "hydrate"
+                ? !experiment.installation
+                : !setup || !plotSettings)
+            }
             onClick={handleAnalyze}
             title={`Построить графики (${modKey}+Enter)`}
           >
@@ -472,154 +708,16 @@ export default function App() {
         </div>
       </header>
 
-      {/* ─── Sidebar ────────────────────────────────────────────── */}
-      {sidebarCollapsed ? (
-        <aside className="icon-rail" aria-label="Панель управления">
-          {railItems.map((item) => (
-            <button
-              key={item.id}
-              className={`rail-btn${item.active ? " rail-btn--active" : ""}`}
-              onClick={item.onClick}
-              aria-label={item.label}
-            >
-              {item.icon}
-              <span className="rail-tip" role="tooltip">
-                <span className="rail-tip__label">{item.label}</span>
-                <span className="rail-tip__summary">{item.summary}</span>
-              </span>
-            </button>
-          ))}
-          <input
-            ref={fileInputRef}
-            type="file"
-            accept=".xlsx,.xls"
-            hidden
-            onChange={(e) => handleFileInput(e.target.files?.[0] ?? null)}
-          />
-        </aside>
-      ) : (
-        <aside className="control-rail">
-          <section className="section">
-            <div className="section__title">Файл</div>
-            <label
-              className={uploadZoneClass}
-              onDragOver={(e) => {
-                e.preventDefault();
-                setIsDragover(true);
-              }}
-              onDragLeave={() => setIsDragover(false)}
-              onDrop={handleDrop}
-            >
-              <input
-                ref={fileInputRef}
-                type="file"
-                accept=".xlsx,.xls"
-                onChange={(e) => handleFileInput(e.target.files?.[0] ?? null)}
-              />
-              <span className="upload-zone__title">
-                {isInspecting
-                  ? "Читаю файл…"
-                  : selectedFile
-                  ? selectedFile.name
-                  : "Перетащите Excel"}
-              </span>
-              {!selectedFile && !isInspecting && (
-                <span className="upload-zone__hint">
-                  или нажмите · <kbd>{modKey} O</kbd>
-                </span>
-              )}
-              {inspection && !isInspecting && (
-                <span className="upload-zone__hint">
-                  {inspection.columns.length} колонок · {inspection.preview_rows.length} строк
-                </span>
-              )}
-            </label>
-          </section>
-
-          <section className="section">
-            <div className="section__title">Схема данных</div>
-            <button
-              className="btn btn-secondary btn-secondary--full"
-              onClick={() => setSchemaModalOpen(true)}
-            >
-              Редактировать схему
-              {setup && (
-                <span className="btn__meta">{setup.data_columns.length} кол.</span>
-              )}
-            </button>
-          </section>
-
-          <section className="section">
-            <div className="section__title">Установка</div>
-            <div className="summary-list">
-              <div className="summary-row">
-                <span className="summary-row__label">Сосуд</span>
-                <span className="summary-row__value">{setup?.vessel_volume_ml ?? 150} мл</span>
-              </div>
-              <div className="summary-row">
-                <span className="summary-row__label">Вода</span>
-                <span className="summary-row__value">{setup?.water_volume_ml ?? 100} мл</span>
-              </div>
-              <div className="summary-row">
-                <span className="summary-row__label">Давление</span>
-                <span className="summary-row__value">{setup?.pressure_unit ?? "кПа"}</span>
-              </div>
-              <div className="summary-row">
-                <span className="summary-row__label">Коэффициент</span>
-                <span className="summary-row__value">{setup?.pressure_coefficient ?? 1}</span>
-              </div>
-            </div>
-            <button
-              className="btn btn-secondary btn-secondary--full"
-              onClick={() => setSetupModalOpen(true)}
-            >
-              Изменить параметры
-            </button>
-          </section>
-
-          <section className="section">
-            <div className="section__title">Графики</div>
-            <div className="summary-list">
-              <div className="summary-row">
-                <span className="summary-row__label">Ед. давления</span>
-                <span className="summary-row__value">
-                  {pressureDisplayOptions.find(
-                    (o) => o.value === plotSettings?.pressure_display_unit,
-                  )?.label ?? "—"}
-                </span>
-              </div>
-              <div className="summary-row">
-                <span className="summary-row__label">Прореживание</span>
-                <span className="summary-row__value">
-                  ×{plotSettings?.signal_downsample_factor ?? 1}
-                </span>
-              </div>
-              <div className="summary-row">
-                <span className="summary-row__label">Толщина линии</span>
-                <span className="summary-row__value">{plotSettings?.line_width ?? 2} px</span>
-              </div>
-              <div className="summary-row">
-                <span className="summary-row__label">Маркеры</span>
-                <span className="summary-row__value">
-                  {plotSettings?.show_markers ? "вкл." : "выкл."}
-                </span>
-              </div>
-            </div>
-            <button
-              className="btn btn-secondary btn-secondary--full"
-              onClick={() => setPlotModalOpen(true)}
-            >
-              Настройки отображения
-            </button>
-          </section>
-        </aside>
-      )}
-
       {/* ─── Workspace ──────────────────────────────────────────── */}
       <main className="workspace">
-        {/* Tabs + pills + metrics in a single compact row */}
         <div className="meta-bar">
           <div className="tab-group">
+            <button
+              className={`tab-btn${activeTab === "hydrate" ? " is-active" : ""}`}
+              onClick={() => setActiveTab("hydrate")}
+            >
+              Гидратообразование
+            </button>
             <button
               className={`tab-btn${activeTab === "data" ? " is-active" : ""}`}
               onClick={() => setActiveTab("data")}
@@ -671,9 +769,36 @@ export default function App() {
           </div>
         ))}
 
+        {activeTab === "hydrate" && installationAnalysis && (
+          <PickingStrip
+            markers={markers}
+            pickingMode={pickingMode}
+            onSetPickingMode={setPickingMode}
+            onResetMarker={handleResetMarker}
+            onResetAll={handleResetAllMarkers}
+            disabled={!installationAnalysis}
+          />
+        )}
+
         {activeChart ? (
           <div className="chart-stage">
-            <ChartPanel chart={activeChart} theme={theme} />
+            <ChartPanel
+              chart={activeChart}
+              theme={theme}
+              markers={activeTab === "hydrate" ? markers : undefined}
+              pickingMode={activeTab === "hydrate" ? pickingMode : null}
+              timestampsIso={
+                activeTab === "hydrate"
+                  ? installationAnalysis?.timestamps_iso
+                  : undefined
+              }
+              hours={
+                activeTab === "hydrate"
+                  ? installationAnalysis?.hours
+                  : undefined
+              }
+              onPick={activeTab === "hydrate" ? handlePick : undefined}
+            />
             {isAnalyzing && (
               <div className="chart-panel__overlay">
                 <span className="spinner spinner--dark" />
@@ -685,13 +810,22 @@ export default function App() {
           <div className="empty-state">
             <div className="empty-state__title">Графики ещё не построены</div>
             <div className="empty-state__text">
-              Выберите Excel-файл и нажмите <kbd>{modKey}⏎</kbd>, чтобы построить графики.
+              {activeTab === "hydrate"
+                ? "Выберите файл и установку, нажмите «Построить»."
+                : "Выберите Excel-файл и нажмите «Построить»."}
             </div>
           </div>
         )}
 
-        {/* Data preview — collapsible */}
-        {analysis && analysis.preview_rows.length > 0 && (
+        {activeTab === "hydrate" && installationAnalysis && (
+          <TransitionPanel
+            result={transitionResult}
+            isComputing={isComputingTransition}
+            error={transitionError}
+          />
+        )}
+
+        {activeTab !== "hydrate" && analysis && analysis.preview_rows.length > 0 && (
           <div className={`data-preview${previewOpen ? " is-open" : ""}`}>
             <button
               className="data-preview__header"
@@ -746,23 +880,74 @@ export default function App() {
           </div>
         )}
       </main>
+    </div>
+  );
 
-      {/* ─── Schema Modal ───────────────────────────────────────── */}
-      <Modal
-        open={schemaModalOpen}
-        onClose={() => setSchemaModalOpen(false)}
-        title="Схема столбцов Excel"
-        subtitle="Укажите, какой столбец содержит время, а какие — измеряемые величины"
-        size="lg"
-        footer={
-          <button
-            className="btn btn-primary btn-primary--sm"
-            onClick={() => setSchemaModalOpen(false)}
-          >
-            Готово
-          </button>
-        }
-      >
+  // ─── Dropdown render helpers ───────────────────────────────
+
+  function renderFileDropdown() {
+    return (
+      <div className="dd-body">
+        <div className="dd-header">
+          <span className="dd-header__title">Источник данных</span>
+          <span className="dd-header__hint">Excel (.xlsx, .xls)</span>
+        </div>
+
+        <label
+          className={uploadZoneClass}
+          onDragOver={(e) => {
+            e.preventDefault();
+            setIsDragover(true);
+          }}
+          onDragLeave={() => setIsDragover(false)}
+          onDrop={handleDrop}
+        >
+          <input
+            ref={fileInputRef}
+            type="file"
+            accept=".xlsx,.xls"
+            onChange={(e) => handleFileInput(e.target.files?.[0] ?? null)}
+          />
+          <span className="upload-zone__title">
+            {isInspecting
+              ? "Читаю файл…"
+              : selectedFile
+              ? selectedFile.name
+              : "Перетащите Excel сюда"}
+          </span>
+          {!selectedFile && !isInspecting && (
+            <span className="upload-zone__hint">
+              или нажмите · <kbd>{modKey} O</kbd>
+            </span>
+          )}
+          {inspection && !isInspecting && (
+            <span className="upload-zone__hint">
+              {inspection.columns.length} колонок · {inspection.preview_rows.length} строк
+            </span>
+          )}
+        </label>
+
+        {inspection && (
+          <div className="dd-footnote">
+            Найденные колонки:{" "}
+            <span className="dd-footnote__strong">
+              {inspection.columns.slice(0, 6).join(", ")}
+              {inspection.columns.length > 6 && ` +${inspection.columns.length - 6}`}
+            </span>
+          </div>
+        )}
+      </div>
+    );
+  }
+
+  function renderSchemaDropdown() {
+    return (
+      <div className="dd-body">
+        <div className="dd-header">
+          <span className="dd-header__title">Схема столбцов</span>
+          <span className="dd-header__hint">Какая колонка — время, какие — измерения</span>
+        </div>
+
         <div className="field">
           <label>Столбец времени</label>
           <input
@@ -810,28 +995,23 @@ export default function App() {
               </div>
             ))}
           </div>
-          <button className="btn btn-secondary" onClick={addColumn}>
+          <button className="btn btn-secondary btn-secondary--full" onClick={addColumn}>
             <IconPlus size={13} />
             Добавить столбец
           </button>
         </div>
-      </Modal>
+      </div>
+    );
+  }
 
-      {/* ─── Setup Modal ────────────────────────────────────────── */}
-      <Modal
-        open={setupModalOpen}
-        onClose={() => setSetupModalOpen(false)}
-        title="Параметры установки"
-        subtitle="Физические параметры экспериментального стенда"
-        footer={
-          <button
-            className="btn btn-primary btn-primary--sm"
-            onClick={() => setSetupModalOpen(false)}
-          >
-            Готово
-          </button>
-        }
-      >
+  function renderSetupDropdown() {
+    return (
+      <div className="dd-body">
+        <div className="dd-header">
+          <span className="dd-header__title">Параметры установки</span>
+          <span className="dd-header__hint">Физические параметры стенда</span>
+        </div>
+
         <div className="field-grid">
           <div className="field">
             <label>Объём сосуда, мл</label>
@@ -876,23 +1056,18 @@ export default function App() {
             />
           </div>
         </div>
-      </Modal>
+      </div>
+    );
+  }
 
-      {/* ─── Plot Settings Modal ────────────────────────────────── */}
-      <Modal
-        open={plotModalOpen}
-        onClose={() => setPlotModalOpen(false)}
-        title="Настройки графиков"
-        subtitle="Параметры отображения линий, осей и единиц"
-        footer={
-          <button
-            className="btn btn-primary btn-primary--sm"
-            onClick={() => setPlotModalOpen(false)}
-          >
-            Готово
-          </button>
-        }
-      >
+  function renderPlotDropdown() {
+    return (
+      <div className="dd-body">
+        <div className="dd-header">
+          <span className="dd-header__title">Отображение графиков</span>
+          <span className="dd-header__hint">Линии, оси, единицы</span>
+        </div>
+
         <div className="field-grid">
           <div className="field">
             <label>Единица давления на графике</label>
@@ -968,13 +1143,14 @@ export default function App() {
           </div>
         </div>
 
-        <div style={{ display: "flex", flexDirection: "column", gap: 10 }}>
+        <div className="toggle-row">
           <label className="toggle">
             <input
               type="checkbox"
               checked={plotSettings?.show_markers ?? false}
               onChange={(e) =>
-                plotSettings && setPlotSettings({ ...plotSettings, show_markers: e.target.checked })
+                plotSettings &&
+                setPlotSettings({ ...plotSettings, show_markers: e.target.checked })
               }
             />
             Показывать маркеры точек
@@ -990,7 +1166,7 @@ export default function App() {
             Показывать сетку
           </label>
         </div>
-      </Modal>
-    </div>
-  );
+      </div>
+    );
+  }
 }

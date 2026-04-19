@@ -1,11 +1,16 @@
-import { memo, useMemo } from "react";
+import { memo, useCallback, useMemo } from "react";
 import Plot from "react-plotly.js";
-import type { ChartSpec } from "../lib/types";
+import type { ChartSpec, Markers, PickingMode } from "../lib/types";
 import { plotlyThemes, type Theme } from "../lib/theme";
 
 type Props = {
   chart: ChartSpec;
   theme: Theme;
+  markers?: Markers;
+  pickingMode?: PickingMode;
+  timestampsIso?: string[];
+  hours?: number[];
+  onPick?: (timestampIso: string) => void;
 };
 
 const plotConfig = {
@@ -21,13 +26,85 @@ const plotConfig = {
   },
 };
 
-/** Merge server layout with current theme tokens. */
-function buildThemedLayout(chart: ChartSpec, theme: Theme): Record<string, any> {
-  const tokens = plotlyThemes[theme];
+/**
+ * Snap an arbitrary x (hours-axis value) to the nearest dataset row index.
+ * Returns the row index, or ``null`` when no dataset is available.
+ */
+function snapHourToIndex(xValue: unknown, hours: number[]): number | null {
+  if (!hours.length) return null;
+  const x = typeof xValue === "number" ? xValue : Number(xValue);
+  if (!Number.isFinite(x)) return null;
+
+  let lo = 0;
+  let hi = hours.length - 1;
+  while (lo < hi) {
+    const mid = (lo + hi) >>> 1;
+    if (hours[mid] < x) lo = mid + 1;
+    else hi = mid;
+  }
+  if (lo > 0 && Math.abs(hours[lo - 1] - x) <= Math.abs(hours[lo] - x)) {
+    lo -= 1;
+  }
+  return lo;
+}
+
+/** Build vertical-line shapes for marker timestamps, themed per mode. */
+function buildMarkerShapes(
+  markers: Markers | undefined,
+  timestampsIso: string[] | undefined,
+  hours: number[] | undefined,
+  tokens: ReturnType<typeof getTokens>,
+): any[] {
+  if (!markers || !timestampsIso || !hours || timestampsIso.length === 0) {
+    return [];
+  }
+  const shapes: any[] = [];
+
+  function pushShape(iso: string, color: string) {
+    const idx = timestampsIso!.indexOf(iso);
+    if (idx < 0 || idx >= hours!.length) return;
+    const x = hours![idx];
+    shapes.push({
+      type: "line",
+      xref: "x",
+      yref: "paper",
+      x0: x,
+      x1: x,
+      y0: 0,
+      y1: 1,
+      line: { color, width: 1.6, dash: "solid" },
+      layer: "above",
+    });
+  }
+
+  if (markers.ini) pushShape(markers.ini, tokens.markerIni);
+  if (markers.fin) pushShape(markers.fin, tokens.markerFin);
+  return shapes;
+}
+
+function getTokens(theme: Theme) {
+  const base = plotlyThemes[theme];
+  return {
+    ...base,
+    markerIni: theme === "dark" ? "#34d399" : "#16a34a",
+    markerFin: theme === "dark" ? "#fbbf24" : "#d97706",
+  };
+}
+
+/** Merge server layout with current theme tokens + marker/picking overlays. */
+function buildThemedLayout(
+  chart: ChartSpec,
+  theme: Theme,
+  markers: Markers | undefined,
+  timestampsIso: string[] | undefined,
+  hours: number[] | undefined,
+  picking: boolean,
+): Record<string, any> {
+  const tokens = getTokens(theme);
   const serverLayout = chart.layout ?? {};
   const { title: _ignored, ...restLayout } = serverLayout;
 
-  const shapes = (restLayout.shapes ?? []).map((shape: any) => {
+  const baseShapes = (restLayout.shapes ?? []).map((shape: any) => {
     const isDotted = shape?.line?.dash === "dot";
     return isDotted
       ? { ...shape, line: { ...shape.line, color: tokens.injectionLine } }
@@ -40,7 +117,7 @@ function buildThemedLayout(chart: ChartSpec, theme: Theme): Record<string, any> 
     plot_bgcolor: tokens.plot,
     font: { color: tokens.textMuted, family: "Inter, system-ui, sans-serif", size: 12 },
     hovermode: "x unified",
-    dragmode: "pan",
+    dragmode: picking ? false : "pan",
     margin: { t: 24, r: 24, b: 52, l: 64 },
     hoverlabel: {
       bgcolor: tokens.hoverBg,
@@ -83,7 +160,10 @@ function buildThemedLayout(chart: ChartSpec, theme: Theme): Record<string, any> 
       borderwidth: 1,
       font: { color: tokens.text, size: 11 },
     },
-    shapes,
+    shapes: [
+      ...baseShapes,
+      ...buildMarkerShapes(markers, timestampsIso, hours, tokens),
+    ],
     autosize: true,
   };
 }
@@ -128,12 +208,46 @@ function buildThemedTraces(chart: ChartSpec, theme: Theme): any[] {
   });
 }
 
-function ChartPanelImpl({ chart, theme }: Props) {
-  const layout = useMemo(() => buildThemedLayout(chart, theme), [chart, theme]);
+function ChartPanelImpl({
+  chart,
+  theme,
+  markers,
+  pickingMode,
+  timestampsIso,
+  hours,
+  onPick,
+}: Props) {
+  const picking = pickingMode !== null && pickingMode !== undefined;
+  const layout = useMemo(
+    () =>
+      buildThemedLayout(chart, theme, markers, timestampsIso, hours, picking),
+    [chart, theme, markers, timestampsIso, hours, picking],
+  );
   const traces = useMemo(() => buildThemedTraces(chart, theme), [chart, theme]);
 
+  const handleClick = useCallback(
+    (event: any) => {
+      if (!picking || !onPick) return;
+      const point = event?.points?.[0];
+      if (!point) return;
+      // Prefer the customdata ISO attached to the exact clicked sample.
+      const fromCustom =
+        typeof point.customdata === "string" ? point.customdata : null;
+      if (fromCustom) {
+        onPick(fromCustom);
+        return;
+      }
+      // Fallback: snap by hour value if customdata is missing.
+      const idx = snapHourToIndex(point.x, hours ?? []);
+      if (idx === null) return;
+      const iso = timestampsIso?.[idx];
+      if (iso) onPick(iso);
+    },
+    [picking, onPick, hours, timestampsIso],
+  );
+
   return (
-    <div className="chart-panel">
+    <div className={`chart-panel${picking ? " chart-panel--picking" : ""}`}>
       <div className="chart-panel__inner">
         <Plot
           data={traces}
@@ -141,6 +255,7 @@ function ChartPanelImpl({ chart, theme }: Props) {
           config={plotConfig}
           style={{ width: "100%", height: "100%" }}
           useResizeHandler
+          onClick={handleClick}
         />
       </div>
     </div>

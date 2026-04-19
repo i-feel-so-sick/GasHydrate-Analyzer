@@ -22,6 +22,9 @@ from visualize_app.utils.setup_config import get_default_data_columns
 from visualize_app.utils.setup_config import normalize_data_columns
 from visualize_app.utils.setup_config import normalize_time_column
 
+from .api.analyze import router as installations_router
+from .api.reference import router as reference_router
+from .api.transition import router as transition_router
 from .plot_builders import build_data_charts
 from .plot_builders import build_setup
 from .plot_builders import build_solubility_charts
@@ -35,7 +38,7 @@ from .schemas import FileInspectionResponse
 from .schemas import PlotSettingsPayload
 from .schemas import SetupPayload
 
-app = FastAPI(title="ThermoViz Web API", version="0.1.0")
+app = FastAPI(title="GasHydrate-Analyzer Web API", version="0.2.0")
 
 app.add_middleware(
     CORSMiddleware,
@@ -44,6 +47,10 @@ app.add_middleware(
     allow_methods=["*"],
     allow_headers=["*"],
 )
+
+app.include_router(reference_router)
+app.include_router(installations_router)
+app.include_router(transition_router)
 
 
 @app.get("/api/health")
