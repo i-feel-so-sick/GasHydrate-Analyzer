@@ -1,10 +1,10 @@
 """
 CO2 solubility analysis engine.
 
-Портирован напрямую из блокнота solubility.ipynb.
-Считает растворённый CO2, моли в газовой фазе (уравнение Бертло),
-максимальную растворимость (закон Генри) и степень насыщения.
-Также детектирует события подкачки газа по скачкам давления.
+Ported directly from the `solubility.ipynb` notebook.
+Computes dissolved CO2, gas-phase moles via the Berthelot equation,
+maximum solubility via Henry's law, and saturation percentage.
+Also detects gas injection events from pressure jumps.
 """
 
 from __future__ import annotations
@@ -24,38 +24,38 @@ logger = logging.getLogger(__name__)
 
 
 # ---------------------------------------------------------------------------
-# Физические константы (взяты напрямую из блокнота)
+# Physical constants copied directly from the reference notebook
 # ---------------------------------------------------------------------------
 
-R = 8.314462618  # Дж/(моль·К)
+R = 8.314462618  # J/(mol*K)
 
-# Параметры корреляции константы Генри: ln H = A + B/T + C*ln(T)
+# Henry constant correlation parameters: ln H = A + B/T + C*ln(T)
 A = -144.44443
 B = 8071.06186
 C = 19.20040
 
-# Критические параметры CO2
-T_c_CO2 = 304.1282  # К
-P_c_CO2 = 7.3773e6  # Па
+# CO2 critical parameters
+T_c_CO2 = 304.1282  # K
+P_c_CO2 = 7.3773e6  # Pa
 
-# Параметры уравнения Бертло
+# Berthelot equation parameters
 a_CO2 = 27 * R**2 * T_c_CO2**3 / (64 * P_c_CO2)
 b_CO2 = R * T_c_CO2 / (8 * P_c_CO2)
 
-# Параметры установки по умолчанию (как в блокноте)
-V_TOTAL_DEFAULT = 0.00015  # м³ (150 мл)
-V_WATER_DEFAULT = 0.0001  # м³ (100 мл)
-M_WATER_DEFAULT = 0.1  # кг (100 г)
+# Default setup parameters aligned with the notebook
+V_TOTAL_DEFAULT = 0.00015  # m^3 (150 mL)
+V_WATER_DEFAULT = 0.0001  # m^3 (100 mL)
+M_WATER_DEFAULT = 0.1  # kg (100 g)
 
 
 # ---------------------------------------------------------------------------
-# Контейнер результатов
+# Result container
 # ---------------------------------------------------------------------------
 
 
 @dataclass
 class SolubilityResult:
-    """Результаты анализа растворимости CO2."""
+    """CO2 solubility analysis result."""
 
     time_hours: np.ndarray
     pressure_bar: np.ndarray
@@ -69,14 +69,14 @@ class SolubilityResult:
 
 
 # ---------------------------------------------------------------------------
-# Физика (точная копия функций из блокнота)
+# Physics routines copied from the notebook logic
 # ---------------------------------------------------------------------------
 
 
 def n_from_berthelot(P_bar: float, T_celsius: float, V_gas: float) -> float:
-    """Моли CO2 в газовой фазе по уравнению Бертло."""
-    P = P_bar * 1e5  # бар → Па
-    T = T_celsius + 273.15  # °C → К
+    """Compute gas-phase CO2 moles using the Berthelot equation."""
+    P = P_bar * 1e5  # bar -> Pa
+    T = T_celsius + 273.15  # degC -> K
 
     n0 = P * V_gas / (R * T)
 
@@ -101,26 +101,27 @@ def n_from_berthelot(P_bar: float, T_celsius: float, V_gas: float) -> float:
 
 def henry_const(t_C: float) -> float:
     """
-    Константа Генри k_H(T) по трёхпараметрической формуле.
-    Возвращает k_H в моль/(кг·бар).
+    Evaluate Henry's constant k_H(T) using the three-parameter correlation.
+
+    Returns k_H in mol/(kg*bar).
     """
     T = t_C + 273.15
     ln_H = A + B / T + C * math.log(T)
-    H = math.exp(ln_H)  # моль/(м³·Па)
-    k_H = H * 1e5 / 1000  # моль/(кг·бар)
+    H = math.exp(ln_H)  # mol/(m^3*Pa)
+    k_H = H * 1e5 / 1000  # mol/(kg*bar)
     return k_H
 
 
 def calculate_max_solubility(P_bar: float, T_celsius: float, m_water: float) -> float:
-    """Максимальное количество растворённого CO2 (моль) по закону Генри."""
+    """Compute the Henry-law upper bound for dissolved CO2 in moles."""
     k_H = henry_const(T_celsius)
-    C_max = k_H * P_bar  # моль/кг
-    n_max = C_max * m_water  # моль
+    C_max = k_H * P_bar  # mol/kg
+    n_max = C_max * m_water  # mol
     return n_max
 
 
 def calculate_gas_phase_moles(P_bar: float, T_celsius: float, V_gas: float) -> float:
-    """Моли CO2 в газовой фазе (уравнение Бертло)."""
+    """Compute gas-phase CO2 moles via the Berthelot equation wrapper."""
     return n_from_berthelot(P_bar, T_celsius, V_gas)
 
 
@@ -131,13 +132,13 @@ def detect_injection_events(
     min_pressure_threshold: float = 10.0,
 ) -> List[int]:
     """
-    Определяет индексы подкачки газа по резким скачкам давления.
+    Detect gas injection indices from abrupt pressure increases.
 
     Args:
-        pressures: массив давления в барах
-        threshold: минимальный скачок давления (бар) для детектирования подкачки
-        min_time_between_injections: минимальное количество точек между подкачками
-        min_pressure_threshold: минимальное давление (бар), ниже которого скачки игнорируются
+        pressures: Pressure array in bar.
+        threshold: Minimum pressure step in bar treated as an injection.
+        min_time_between_injections: Minimum number of samples between events.
+        min_pressure_threshold: Minimum absolute pressure in bar required for detection.
     """
     pressures = np.asarray(pressures, dtype=float)
     injection_indices = []
@@ -156,12 +157,12 @@ def detect_injection_events(
 
 
 # ---------------------------------------------------------------------------
-# Преобразование единиц давления
+# Pressure unit conversion
 # ---------------------------------------------------------------------------
 
 
 def _to_bar(values: np.ndarray, unit: str) -> np.ndarray:
-    """Конвертация массива давления в бары."""
+    """Convert a pressure array to bar."""
     unit = unit.strip().lower()
     if unit in ("бар", "bar"):
         return values
@@ -182,7 +183,7 @@ def _to_bar(values: np.ndarray, unit: str) -> np.ndarray:
 
 
 # ---------------------------------------------------------------------------
-# Главная функция анализа
+# Main analysis entry point
 # ---------------------------------------------------------------------------
 
 
@@ -196,19 +197,19 @@ def analyze_solubility(
     m_water: float = M_WATER_DEFAULT,
 ) -> SolubilityResult:
     """
-    Полный расчёт растворимости CO2 из экспериментальных данных.
+    Run the full CO2 solubility calculation from experimental data.
 
-    Алгоритм совпадает с analyze_dataframe() из блокнота:
-    - давление конвертируется в бары по единицам из data.units
-    - аномальные точки с P ≤ 0 фильтруются перед расчётом
-    - учитываются события подкачки газа
-    - общее количество CO2 накапливается с каждой подкачкой
+    The algorithm matches `analyze_dataframe()` from the notebook:
+    - pressure is converted to bar using `data.units`
+    - anomalous points with P <= 0 are filtered out before the calculation
+    - gas injection events are taken into account
+    - total CO2 inventory accumulates after each injection
 
     Args:
-        min_pressure_threshold: минимальное давление (бар) для детектирования подкачек.
-            0.0 = автоматически (10% от медианного давления).
+        min_pressure_threshold: Minimum pressure in bar for injection detection.
+            `0.0` enables automatic threshold selection from the median pressure.
     """
-    # Находим колонки давления и температуры жидкости
+    # Resolve pressure and liquid-temperature columns.
     pressure_col = None
     liquid_col = None
     for name in data.series:
@@ -227,11 +228,11 @@ def analyze_solubility(
     raw_pressure = np.asarray(data.series[pressure_col], dtype=float)
     temperature_c = np.asarray(data.series[liquid_col], dtype=float)
 
-    # Конвертация давления в бары
+    # Convert pressure to bar.
     pressure_unit = data.units.get(pressure_col, "кПа")
     pressure_bar = _to_bar(raw_pressure, pressure_unit)
 
-    # Фильтрация аномальных точек (P ≤ 0 — выбросы/артефакты датчика)
+    # Filter anomalous points where P <= 0, typically sensor artifacts or outliers.
     valid_mask = pressure_bar > 0.0
     n_total = len(pressure_bar)
     n_valid = int(valid_mask.sum())
@@ -255,7 +256,7 @@ def analyze_solubility(
         float(temperature_c.max()),
     )
 
-    # Автоматический порог детектирования подкачек если не задан
+    # Derive the injection detection threshold automatically when unset.
     if min_pressure_threshold == 0.0:
         min_pressure_threshold = float(np.median(pressure_bar)) * 0.3
         logger.info("Авто-порог min_pressure_threshold = %.3f бар", min_pressure_threshold)
@@ -263,7 +264,7 @@ def analyze_solubility(
     V_gas = V_total - V_water
     n = len(time_hours)
 
-    # Вычисляем моли в газовой фазе и максимальную растворимость для каждой точки
+    # Compute gas-phase moles and the maximum dissolved amount for each sample.
     gas_mol = np.zeros(n)
     max_dissolved = np.zeros(n)
     for i in range(n):
@@ -272,7 +273,7 @@ def analyze_solubility(
         gas_mol[i] = calculate_gas_phase_moles(P, T, V_gas)
         max_dissolved[i] = calculate_max_solubility(P, T, m_water)
 
-    # Детектируем подкачки
+    # Detect injection events.
     injection_indices = detect_injection_events(
         pressure_bar,
         threshold=injection_threshold,
@@ -281,18 +282,18 @@ def analyze_solubility(
     )
     injection_set = set(injection_indices)
 
-    # Массовый баланс — точная копия логики analyze_dataframe() из блокнота
+    # Mass-balance logic copied from `analyze_dataframe()` in the notebook.
     dissolved = np.zeros(n)
     total = np.zeros(n)
 
     if n > 0:
-        # Первая точка: газ только что впущен
+        # First sample: gas has just entered the system.
         total[0] = gas_mol[0]
-        dissolved[0] = 0.0  # ещё не успел раствориться
+        dissolved[0] = 0.0  # Dissolution has not started yet.
 
         for i in range(1, n):
             if i in injection_set:
-                # Подкачка: оцениваем добавленный газ
+                # Injection event: estimate the added gas amount.
                 n_gas_prev = gas_mol[i - 1]
                 n_dissolved_prev = dissolved[i - 1]
                 n_total_prev = total[i - 1]
@@ -303,7 +304,7 @@ def analyze_solubility(
 
                 total[i] = n_total_prev + n_added
             else:
-                # Закрытая система — общее количество не меняется
+                # Closed-system segment: total moles remain constant.
                 total[i] = total[i - 1]
 
             n_diss = total[i] - gas_mol[i]

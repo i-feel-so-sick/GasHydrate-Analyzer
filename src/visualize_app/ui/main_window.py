@@ -1,9 +1,10 @@
 """
-Главное окно приложения ThermoViz.
+Main ThermoViz application window.
 
-Координирует взаимодействие между компонентами UI, сервисами и состоянием приложения.
-Все UI компоненты создаются через специализированные классы (TopBar, SidebarPanel, PlotArea).
-Коммуникация между компонентами происходит через EventBus для слабой связанности.
+Coordinates interactions between UI components, services, and application state.
+All UI components are created through specialized classes such as `TopBar`,
+`SidebarPanel`, and `PlotArea`. Inter-component communication is routed
+through `EventBus` to preserve loose coupling.
 """
 
 import logging
@@ -70,60 +71,60 @@ else:
 
 class MainWindow(BaseWindowClass):  # type: ignore[misc]
     """
-    Главное окно приложения ThermoViz.
+    Main ThermoViz application window.
 
-    Координирует взаимодействие между:
-    - UI компонентами (TopBar, SidebarPanel, PlotArea)
-    - Сервисами (PlotEngine, ExcelParser, FileHistory)
-    - Состоянием приложения (AppState)
-    - Событиями (EventBus)
+    Coordinates interactions between:
+    - UI components (`TopBar`, `SidebarPanel`, `PlotArea`)
+    - Services (`PlotEngine`, `ExcelParser`, `FileHistory`)
+    - Application state (`AppState`)
+    - Events (`EventBus`)
     """
 
     def __init__(self):
-        """Инициализация главного окна."""
+        """Initialize the main application window."""
         super().__init__()
 
         logger.info("Инициализация главного окна приложения")
 
-        # Инициализация ядра приложения
+        # Initialize the application core.
         self.app_state = AppState()
         self.event_bus = EventBus()
 
-        # Инициализация сервисов
+        # Initialize service objects.
         self.plot_engine = PlotEngine()
         self.file_history = FileHistory()
         self.setup_config_manager = SetupConfigManager()
 
-        # Настройка окна
+        # Configure the main window.
         self._setup_window()
 
-        # Создание компонентов UI
+        # Create UI components.
         self._build_ui()
 
-        # Настройка обработчиков событий
+        # Register event handlers.
         self._setup_event_handlers()
 
-        # Настройка горячих клавиш
+        # Register keyboard shortcuts.
         self._setup_keyboard_shortcuts()
 
-        # Настройка drag & drop
+        # Configure drag and drop.
         self._setup_drag_and_drop()
 
-        # Регистрация callback для темы
+        # Register the theme change callback.
         ThemeManager.register(self._on_theme_changed)
 
         logger.info("Главное окно успешно инициализировано")
 
     def _setup_window(self):
-        """Настройка главного окна (размер, заголовок, позиция)."""
+        """Configure window size, title, and initial placement."""
         self.title("ThermoViz - Визуализация теплофизических экспериментов")
         self.geometry("1500x950")
         self.configure(fg_color=COLORS["bg_dark"])
 
-        # Центрирование окна
+        # Center the window on the screen.
         self.center_window()
 
-        # Настройка grid layout для главного окна
+        # Configure the main window grid layout.
         self.grid_rowconfigure(0, weight=0, minsize=0)  # TopBar
         self.grid_rowconfigure(1, weight=0, minsize=0)  # Sub-bar
         self.grid_rowconfigure(2, weight=1)  # Content area
@@ -133,7 +134,7 @@ class MainWindow(BaseWindowClass):  # type: ignore[misc]
         logger.debug("Окно настроено: размер 1500x950, позиция центрирована")
 
     def center_window(self):
-        """Центрирование окна на экране."""
+        """Center the window on the active screen."""
         self.update_idletasks()
         width = 1500
         height = 950
@@ -144,7 +145,7 @@ class MainWindow(BaseWindowClass):  # type: ignore[misc]
         self.geometry(f"{width}x{height}+{x}+{y}")
 
     def _build_ui(self):
-        """Создание и размещение UI компонентов в grid layout."""
+        """Create and place UI components in the grid layout."""
         logger.debug("Создание компонентов UI")
 
         # TopBar component
@@ -162,12 +163,12 @@ class MainWindow(BaseWindowClass):  # type: ignore[misc]
             on_zoom_out=self._zoom_out,
             on_theme_toggle=self._toggle_theme,
         )
-        # Передаём колбэки для вкладок главного переключателя в TopBar
+        # Pass main-tab switch callbacks to `TopBar`.
         self._active_main_tab = "data"
         top_bar_widget = self.top_bar.build()
         top_bar_widget.grid(row=0, column=0, columnspan=2, sticky="ew", padx=0, pady=0)
 
-        # ── Sub-bar: Данные/Растворимость + кнопки графиков (row 1) ──────
+        # Sub-bar: data/solubility selector plus plot buttons (row 1).
         self._sub_bar = ctk.CTkFrame(
             self,
             height=44,
@@ -182,7 +183,7 @@ class MainWindow(BaseWindowClass):  # type: ignore[misc]
             side="bottom", fill="x"
         )
 
-        # Левая часть — переключатель Данные / Растворимость
+        # Left section: data / solubility switcher.
         tab_section = ctk.CTkFrame(self._sub_bar, fg_color="transparent")
         tab_section.pack(side="left", padx=(12, 0), pady=6)
 
@@ -214,12 +215,12 @@ class MainWindow(BaseWindowClass):  # type: ignore[misc]
         )
         self._tab_sol_btn.pack(side="left")
 
-        # Разделитель
+        # Vertical divider.
         ctk.CTkFrame(self._sub_bar, width=1, fg_color=COLORS["border"]).pack(
             side="left", fill="y", padx=14, pady=8
         )
 
-        # Правая часть — кнопки конкретных графиков
+        # Right section: per-plot buttons.
         self._sub_bar_btn_row = ctk.CTkFrame(self._sub_bar, fg_color="transparent")
         self._sub_bar_btn_row.pack(side="left", pady=6)
 
@@ -232,11 +233,11 @@ class MainWindow(BaseWindowClass):  # type: ignore[misc]
 
         self._sub_bar_btns: dict = {}
 
-        # Храним кнопки для каждой вкладки отдельно
-        self._sub_bar_btns: dict = {}  # кнопки вкладки "data"
-        self._sub_bar_sol_btns: dict = {}  # кнопки вкладки "solubility"
+        # Store button collections separately for each main tab.
+        self._sub_bar_btns: dict = {}  # Buttons for the "data" tab.
+        self._sub_bar_sol_btns: dict = {}  # Buttons for the "solubility" tab.
 
-        # Подписки на события для sub-bar
+        # Register sub-bar event subscriptions.
         self.event_bus.subscribe("plot:generated", self._on_sub_bar_plots_generated)
         self.event_bus.subscribe("plot:switch", self._on_sub_bar_plot_switch)
         self.event_bus.subscribe("file:clear", self._on_sub_bar_cleared)
@@ -257,12 +258,12 @@ class MainWindow(BaseWindowClass):  # type: ignore[misc]
         sidebar_widget = self.sidebar.build()
         sidebar_widget.grid(row=2, column=0, sticky="nsw", padx=0, pady=0)
 
-        # PlotArea component (Данные tab)
+        # PlotArea component for the data tab.
         self.plot_area = PlotArea(parent=self, app_state=self.app_state, event_bus=self.event_bus)
         self._plot_area_widget = self.plot_area.build()
         self._plot_area_widget.grid(row=2, column=1, sticky="nsew", padx=(8, 12), pady=(8, 12))
 
-        # SolubilityTab component (hidden initially)
+        # SolubilityTab component, hidden until the tab is activated.
         self.solubility_tab = SolubilityTab(
             parent=self,
             app_state=self.app_state,
@@ -361,7 +362,7 @@ class MainWindow(BaseWindowClass):  # type: ignore[misc]
                 self._sub_bar_placeholder.pack(side="left", padx=4)
 
     def _setup_event_handlers(self):
-        """Подписка на события из EventBus."""
+        """Subscribe to application events from `EventBus`."""
         logger.debug("Настройка обработчиков событий")
 
         self.event_bus.subscribe("file:loaded", self._on_file_loaded)
@@ -374,41 +375,41 @@ class MainWindow(BaseWindowClass):  # type: ignore[misc]
         logger.debug("Обработчики событий настроены")
 
     def _setup_keyboard_shortcuts(self):
-        """Настройка горячих клавиш."""
+        """Register keyboard shortcuts."""
         logger.debug("Настройка горячих клавиш")
 
-        # Файл
+        # File actions.
         self.bind("<Control-o>", lambda e: self._select_file())
         self.bind("<Control-O>", lambda e: self._select_file())
         self.bind("<Control-s>", lambda e: self._save_plot())
         self.bind("<Control-S>", lambda e: self._save_plot())
 
-        # Вид
+        # View actions.
         self.bind("<Control-b>", lambda e: self._toggle_sidebar())
         self.bind("<Control-B>", lambda e: self._toggle_sidebar())
         self.bind("<Control-d>", lambda e: self._toggle_theme())
         self.bind("<Control-D>", lambda e: self._toggle_theme())
 
-        # Масштаб
+        # Zoom controls.
         self.bind("<Control-0>", lambda e: self._reset_zoom())
         self.bind("<Control-plus>", lambda e: self._zoom_in())
-        self.bind("<Control-equal>", lambda e: self._zoom_in())  # = на клавиатуре без Shift
+        self.bind("<Control-equal>", lambda e: self._zoom_in())  # '=' without Shift on US layouts
         self.bind("<Control-minus>", lambda e: self._zoom_out())
 
-        # Переключение графиков (1-9)
+        # Plot switching shortcuts (1-9).
         for idx in range(1, 10):
             self.bind(f"<Control-{idx}>", lambda e, i=idx - 1: self._switch_plot_by_index(i))
 
         logger.debug("Горячие клавиши настроены")
 
     def _setup_drag_and_drop(self):
-        """Настройка drag & drop для файлов."""
+        """Configure file drag-and-drop support."""
         if not HAS_DND:
             logger.debug("tkinterdnd2 не установлен, drag & drop недоступен")
             return
 
         try:
-            # Регистрируем окно для приёма файлов
+            # Register the window as a file drop target.
             self.drop_target_register(DND_FILES)
             self.dnd_bind("<<Drop>>", self._on_file_drop)
 
@@ -418,19 +419,19 @@ class MainWindow(BaseWindowClass):  # type: ignore[misc]
 
     def _on_file_drop(self, event):
         """
-        Обработка события перетаскивания файла.
+        Handle a dropped file event.
 
         Args:
-            event: Событие с данными о файле
+            event: Drop event carrying the file payload.
         """
-        # Получаем путь к файлу (может быть в фигурных скобках на Windows)
+        # Extract the file path. Windows may wrap it in braces.
         file_path = event.data.strip()
 
-        # Убираем фигурные скобки если есть (Windows с пробелами в пути)
+        # Remove outer braces for Windows paths containing spaces.
         if file_path.startswith("{") and file_path.endswith("}"):
             file_path = file_path[1:-1]
 
-        # Проверяем расширение
+        # Validate the file extension before loading.
         path = Path(file_path)
         if path.suffix.lower() not in [".xlsx", ".xls"]:
             messagebox.showwarning(
@@ -447,73 +448,73 @@ class MainWindow(BaseWindowClass):  # type: ignore[misc]
 
     def _on_file_loaded(self, data: ExperimentalData):
         """
-        Обработка события загрузки файла.
+        Handle the `file:loaded` event.
 
         Args:
-            data: Загруженные экспериментальные данные
+            data: Loaded experimental dataset.
         """
         logger.info(f"Обработка события загрузки файла: {data.size} точек данных")
 
-        # Генерация графиков данных
+        # Generate primary data plots.
         self._generate_plots()
 
-        # Расчёт и генерация графиков растворимости
+        # Compute and generate solubility plots.
         self._generate_solubility_plots()
 
-        # Обновление UI происходит автоматически через подписки компонентов на события
+        # UI updates are driven by component event subscriptions.
 
     def _on_plot_switch(self, plot_id: str):
         """
-        Обработка события переключения графика.
+        Handle the `plot:switch` event.
 
         Args:
-            plot_id: Идентификатор графика (имя колонки)
+            plot_id: Plot identifier, typically the column name.
         """
         logger.info(f"Переключение на график: {plot_id}")
 
-        # Обновление состояния
+        # Update application state.
         self.app_state.current_plot = plot_id
 
-        # PlotArea автоматически обновится через подписку на событие
+        # `PlotArea` updates itself via its event subscription.
 
     def _on_settings_changed(self, settings: PlotSettings):
         """
-        Обработка события изменения настроек графиков.
+        Handle changes to plot settings.
 
         Args:
-            settings: Новые настройки графиков
+            settings: Updated plot settings object.
         """
         logger.info("Настройки графиков изменены, перегенерация графиков")
 
-        # Обновление настроек в состоянии
+        # Persist the new settings in application state.
         self.app_state.plot_settings = settings
 
-        # Перегенерация графиков с новыми настройками
+        # Regenerate plots using the updated settings.
         if self.app_state.current_data:
             self._generate_plots()
 
     def _on_time_filter_changed(self, time_range):
         """
-        Обработка события изменения фильтра времени.
+        Handle updates to the time-range filter.
 
         Args:
-            time_range: Кортеж (start_time, end_time) в часах
+            time_range: `(start_time, end_time)` tuple in hours.
         """
         logger.info(f"Фильтр времени изменен: {time_range[0]:.1f} - {time_range[1]:.1f} ч")
 
-        # Сохранение фильтра в состоянии
+        # Persist the time filter in application state.
         self.app_state.time_filter = time_range
 
-        # Перегенерация графиков с новым фильтром
+        # Regenerate plots with the updated filter.
         if self.app_state.current_data:
             self._generate_plots()
 
     def _on_signal_downsample_changed(self, factor):
         """
-        Обработка события изменения коэффициента прореживания сигнала.
+        Handle updates to the display downsampling factor.
 
         Args:
-            factor: Целочисленный коэффициент (1 = без прореживания)
+            factor: Integer factor where `1` disables downsampling.
         """
         try:
             factor = max(1, int(factor))
@@ -528,13 +529,13 @@ class MainWindow(BaseWindowClass):  # type: ignore[misc]
             self._generate_plots()
 
     def _on_theme_changed(self):
-        """Обработка события смены темы."""
+        """Handle a theme change event."""
         logger.info("Тема изменена, обновление UI")
 
-        # Обновление главного окна
+        # Update the main window container.
         self.configure(fg_color=COLORS["bg_dark"])
 
-        # Обновление всех компонентов
+        # Refresh all theme-aware child components.
         self.top_bar.update_theme()
         self.sidebar.update_theme()
         self.plot_area.update_theme()
@@ -545,7 +546,7 @@ class MainWindow(BaseWindowClass):  # type: ignore[misc]
     # ==================== Action Handlers (Callbacks) ====================
 
     def _select_file(self):
-        """Выбор файла через диалог и загрузка данных."""
+        """Open the file picker and load the selected dataset."""
         logger.debug("Открытие диалога выбора файла")
 
         file_path = filedialog.askopenfilename(
@@ -558,10 +559,10 @@ class MainWindow(BaseWindowClass):  # type: ignore[misc]
 
     def _load_file(self, file_path: Path):
         """
-        Загрузка и парсинг файла, публикация события 'file:loaded'.
+        Load and parse an input file, then publish `file:loaded`.
 
         Args:
-            file_path: Путь к файлу Excel
+            file_path: Excel file path.
         """
         logger.info(f"Загрузка файла: {file_path}")
 
@@ -571,7 +572,7 @@ class MainWindow(BaseWindowClass):  # type: ignore[misc]
                 messagebox.showwarning("Нет установки", "Сначала создайте и выберите установку.")
                 return
 
-            # Парсинг файла
+            # Parse the selected file.
             data = ExcelParser.parse_file(
                 file_path, time_column=setup.time_column, data_columns=setup.data_columns
             )
@@ -588,14 +589,14 @@ class MainWindow(BaseWindowClass):  # type: ignore[misc]
                     f"Следующие необязательные столбцы не найдены и были пропущены:\n{missing_optional}",
                 )
 
-            # Обновление состояния
+            # Update application state.
             self.app_state.current_data = data
             self.app_state.current_file_path = file_path
 
-            # Добавление в историю
+            # Add the file to the recent-history list.
             self.file_history.add(str(file_path))
 
-            # Публикация события
+            # Publish the loaded-data event.
             self.event_bus.publish("file:loaded", data)
 
             logger.info(f"Файл успешно загружен: {data.size} точек данных")
@@ -613,7 +614,7 @@ class MainWindow(BaseWindowClass):  # type: ignore[misc]
             messagebox.showerror("Ошибка", f"Неожиданная ошибка при загрузке файла:\n{str(e)}")
 
     def _generate_plots(self):
-        """Генерация всех графиков, публикация события 'plot:generated'."""
+        """Generate all primary plots and publish `plot:generated`."""
         import matplotlib.pyplot as plt
 
         if not self.app_state.current_data:
@@ -635,7 +636,7 @@ class MainWindow(BaseWindowClass):  # type: ignore[misc]
                 logger.warning("Не настроены колонки данных для установки")
                 return
 
-            # Применение фильтра времени если задан
+            # Apply the time filter if configured.
             if self.app_state.time_filter:
                 start_time, end_time = self.app_state.time_filter
                 data = self._filter_data_by_time(data, start_time, end_time)
@@ -643,12 +644,12 @@ class MainWindow(BaseWindowClass):  # type: ignore[misc]
                     logger.warning("После фильтрации не осталось данных")
                     return
 
-            # Прореживание сигнала (уменьшение частоты дискретизации отображения)
+            # Downsample the displayed signal if requested.
             downsample_factor = max(1, int(getattr(self.app_state, "signal_downsample_factor", 1)))
             if downsample_factor > 1:
                 data = self._downsample_data(data, downsample_factor)
 
-            # Конвертация единиц давления для отображения на графиках
+            # Convert pressure units for display output.
             data_for_plot = self._convert_pressure_units_for_plot(data, setup, settings)
 
             plot_order = []
@@ -665,13 +666,13 @@ class MainWindow(BaseWindowClass):  # type: ignore[misc]
                 )
                 plot_order.append(column)
 
-            # Обновление состояния
+            # Update application state.
             self.app_state.figures = figures
             self.app_state.plot_order = plot_order
             if plot_order and self.app_state.current_plot not in plot_order:
                 self.app_state.current_plot = plot_order[0]
 
-            # Публикация события
+            # Publish the plot-generation event.
             self.event_bus.publish("plot:generated", figures)
 
             logger.info("Все графики успешно сгенерированы")
@@ -681,7 +682,7 @@ class MainWindow(BaseWindowClass):  # type: ignore[misc]
             messagebox.showerror("Ошибка", f"Ошибка при создании графиков:\n{str(e)}")
 
     def _generate_solubility_plots(self):
-        """Расчёт растворимости CO₂ и генерация трёх графиков."""
+        """Compute solubility results and generate the three derived plots."""
         import matplotlib.pyplot as plt
 
         if not self.app_state.current_data:
@@ -698,9 +699,9 @@ class MainWindow(BaseWindowClass):  # type: ignore[misc]
             settings = self.app_state.plot_settings
 
             setup = self.setup_config_manager.get_current_setup()
-            V_total = float(getattr(setup, "vessel_volume", 150.0) or 150.0) / 1e6  # мл → м³
+            V_total = float(getattr(setup, "vessel_volume", 150.0) or 150.0) / 1e6  # mL -> m^3
             V_water = float(getattr(setup, "water_volume", 100.0) or 100.0) / 1e6
-            m_water = V_water * 1000.0  # кг (плотность воды ~1 кг/л)
+            m_water = V_water * 1000.0  # kg (water density is approximately 1 kg/L)
 
             result = analyze_solubility(
                 data,
@@ -836,26 +837,26 @@ class MainWindow(BaseWindowClass):  # type: ignore[misc]
         self, data: ExperimentalData, start_time: float, end_time: float
     ) -> Optional[ExperimentalData]:
         """
-        Фильтрация данных по временному диапазону.
+        Filter data to the requested time interval.
 
         Args:
-            data: Исходные данные
-            start_time: Начальное время (часы)
-            end_time: Конечное время (часы)
+            data: Source dataset.
+            start_time: Start time in hours.
+            end_time: End time in hours.
 
         Returns:
-            Отфильтрованные данные или None если нет данных в диапазоне
+            Filtered dataset, or `None` when the interval contains no data.
         """
         import numpy as np
 
-        # Находим индексы для фильтрации
+        # Build the boolean mask for the selected interval.
         hours_array = np.array(data.hours)
         mask = (hours_array >= start_time) & (hours_array <= end_time)
 
         if not np.any(mask):
             return None
 
-        # Создаём новый объект с отфильтрованными данными
+        # Build a new dataset instance with the filtered slices.
         filtered_series = {}
         for name, values in data.series.items():
             filtered_series[name] = [values[i] for i in range(len(values)) if mask[i]]
@@ -872,14 +873,14 @@ class MainWindow(BaseWindowClass):  # type: ignore[misc]
 
     def _downsample_data(self, data: ExperimentalData, factor: int) -> ExperimentalData:
         """
-        Прореживание данных для отображения (каждая N-я точка).
+        Downsample data for display by keeping every Nth sample.
 
         Args:
-            data: Исходные данные
-            factor: Коэффициент прореживания (1 = без изменений)
+            data: Source dataset.
+            factor: Downsampling factor. `1` leaves the data unchanged.
 
         Returns:
-            Новый объект данных с уменьшенной частотой дискретизации
+            New dataset instance with reduced sampling density.
         """
         factor = max(1, int(factor))
         if factor <= 1 or data.size <= 2:
@@ -910,7 +911,7 @@ class MainWindow(BaseWindowClass):  # type: ignore[misc]
             self.event_bus.publish("plot:switch", plot_order[index])
 
     def _save_plot(self):
-        """Сохранение текущего графика в файл."""
+        """Save the currently selected plot to disk."""
         if not self.app_state.current_plot_id or not self.app_state.figures:
             logger.warning("Попытка сохранения графика без данных")
             messagebox.showwarning(
@@ -948,10 +949,10 @@ class MainWindow(BaseWindowClass):  # type: ignore[misc]
                 messagebox.showerror("Ошибка", f"Не удалось сохранить график:\n{str(e)}")
 
     def _clear_all(self):
-        """Очистка всех данных, публикация события 'file:clear'."""
+        """Clear all loaded data and publish `file:clear`."""
         logger.info("Очистка всех данных")
 
-        # Подтверждение от пользователя
+        # Ask for confirmation before clearing non-empty state.
         if self.app_state.current_data:
             response = messagebox.askyesno(
                 "Подтверждение",
@@ -962,16 +963,16 @@ class MainWindow(BaseWindowClass):  # type: ignore[misc]
                 logger.debug("Очистка данных отменена пользователем")
                 return
 
-        # Очистка состояния
+        # Clear application state.
         self.app_state.clear_data()
 
-        # Публикация события
+        # Publish the clear event.
         self.event_bus.publish("file:clear", None)
 
         logger.info("Все данные очищены")
 
     def _show_plot_settings(self):
-        """Показ диалога настроек графиков."""
+        """Open the plot settings dialog."""
         logger.debug("Открытие диалога настроек графиков")
 
         PlotSettingsDialog(
@@ -979,7 +980,7 @@ class MainWindow(BaseWindowClass):  # type: ignore[misc]
         )
 
     def _show_recent_files(self):
-        """Показ диалога истории файлов."""
+        """Open the recent-files dialog."""
         logger.debug("Открытие диалога истории файлов")
 
         recent_items = self.file_history.get_recent()
@@ -998,7 +999,7 @@ class MainWindow(BaseWindowClass):  # type: ignore[misc]
         )
 
     def _add_new_setup(self):
-        """Добавление новой конфигурации установки."""
+        """Open the dialog for creating a new setup configuration."""
         logger.debug("Открытие диалога создания новой установки")
 
         SetupConfigDialog(
@@ -1010,10 +1011,10 @@ class MainWindow(BaseWindowClass):  # type: ignore[misc]
 
     def _edit_setup_config(self, setup: SetupConfig | None = None):
         """
-        Редактирование существующей конфигурации установки.
+        Open the dialog for editing an existing setup configuration.
 
         Args:
-            setup: Конфигурация для редактирования, или None для текущей
+            setup: Setup to edit, or `None` to edit the current one.
         """
         logger.debug("Открытие диалога редактирования установки")
 
@@ -1133,39 +1134,39 @@ class MainWindow(BaseWindowClass):  # type: ignore[misc]
             )
 
     def _toggle_sidebar(self):
-        """Переключение видимости боковой панели."""
+        """Toggle sidebar visibility."""
         logger.debug("Переключение видимости боковой панели")
 
-        # Делегирование компоненту
+        # Delegate the action to the sidebar component.
         self.sidebar.toggle_visibility()
 
     def _toggle_theme(self):
-        """Переключение темы оформления."""
+        """Toggle the active application theme."""
         logger.debug("Переключение темы")
 
-        # Переключение темы через ThemeManager
-        # ThemeManager.toggle() вызывает _on_theme_changed через register
+        # Delegate theme switching to `ThemeManager`.
+        # `ThemeManager.toggle()` triggers `_on_theme_changed` through registration.
         ThemeManager.toggle()
 
     # ==================== Zoom Functions ====================
 
     def _reset_zoom(self):
-        """Сброс масштаба графика."""
+        """Reset plot zoom to the default extent."""
         logger.debug("Сброс масштаба графика")
 
-        # Делегирование PlotArea
+        # Delegate zoom handling to `PlotArea`.
         self.plot_area.reset_zoom()
 
     def _zoom_in(self):
-        """Увеличение масштаба графика."""
+        """Increase plot zoom."""
         logger.debug("Увеличение масштаба")
 
-        # Делегирование PlotArea
+        # Delegate zoom handling to `PlotArea`.
         self.plot_area.zoom_in()
 
     def _zoom_out(self):
-        """Уменьшение масштаба графика."""
+        """Decrease plot zoom."""
         logger.debug("Уменьшение масштаба")
 
-        # Делегирование PlotArea
+        # Delegate zoom handling to `PlotArea`.
         self.plot_area.zoom_out()

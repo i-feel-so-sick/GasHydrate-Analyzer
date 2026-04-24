@@ -20,8 +20,8 @@ class ExperimentConfig:
             description="Экспериментальная установка для исследования теплообмена в горизонтальном теплообменнике",
             parameters={
                 "type": "heat_exchanger_a",
-                "volume": 10.0,  # литры
-                "pressure_range": (0, 300),  # кПа
+                "volume": 10.0,  # liters
+                "pressure_range": (0, 300),  # kPa
                 "temp_range": (-20, 100),  # °C
             },
         ),

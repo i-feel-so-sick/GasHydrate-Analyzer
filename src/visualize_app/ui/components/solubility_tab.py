@@ -35,7 +35,7 @@ class SolubilityTab(BaseComponent):
 
     Layout (top → bottom):
       ┌──────────────────────────────────┐
-      │  [Давление] [Накопление] [Насыщ] │  ← compact tab switcher
+      │  [Pressure] [Accumulation] [Sat.]│  ← compact tab switcher
       ├──────────────────────────────────┤
       │                                  │
       │        matplotlib canvas         │

@@ -1,13 +1,13 @@
 """
-Графики растворимости CO2.
+CO2 solubility plotting helpers.
 
-Три отдельных графика, как в блокноте solubility.ipynb:
-  1. Изменение давления во времени (с отметками подкачек)
-  2. Накопление CO2 в системе (с учётом подкачек)
-  3. Степень насыщения раствора
+Provides the same three standalone figures as `solubility.ipynb`:
+  1. Pressure over time with injection markers
+  2. Accumulated CO2 inventory with injection events
+  3. Solution saturation percentage
 
-Каждая функция возвращает matplotlib Figure, готовую для встраивания
-в CustomTkinter через FigureCanvasTkAgg.
+Each function returns a Matplotlib `Figure` suitable for embedding
+into CustomTkinter via `FigureCanvasTkAgg`.
 """
 
 from __future__ import annotations
@@ -29,7 +29,7 @@ plt.rcParams["axes.unicode_minus"] = False
 
 
 def _set_xlim(ax, time):
-    """Зафиксировать ось X от начала данных без пустых отступов."""
+    """Clamp the X axis to the data range with a minimal outer margin."""
     t0 = float(time.min())
     t1 = float(time.max())
     margin = (t1 - t0) * 0.01
@@ -41,9 +41,10 @@ def create_pressure_plot(
     settings: Optional[PlotSettings] = None,
 ) -> Figure:
     """
-    График 1: Изменение давления во времени.
-    Красные треугольники — события подкачки газа.
-    Красные пунктирные вертикали — моменты подкачек.
+    Plot 1: pressure vs. time.
+
+    Red triangles mark gas injection events.
+    Red dotted vertical lines indicate injection timestamps.
     """
     s = settings or PlotSettings()
     fig, ax = plt.subplots(figsize=(14, 5), dpi=100)
@@ -93,9 +94,10 @@ def create_accumulation_plot(
     settings: Optional[PlotSettings] = None,
 ) -> Figure:
     """
-    График 2: Накопление CO2 в системе с учётом подкачек.
-    Синяя линия + заливка — всего CO2 в системе.
-    Вертикальные пунктиры — моменты подкачек.
+    Plot 2: accumulated CO2 inventory including injection events.
+
+    The blue line and fill area show total CO2 in the system.
+    Dotted vertical lines mark injection timestamps.
     """
     s = settings or PlotSettings()
     fig, ax = plt.subplots(figsize=(14, 5), dpi=100)
@@ -137,8 +139,9 @@ def create_saturation_plot(
     settings: Optional[PlotSettings] = None,
 ) -> Figure:
     """
-    График 3: Степень насыщения раствора (%).
-    Зелёная пунктирная горизонталь — предел 100%.
+    Plot 3: solution saturation percentage.
+
+    The green dashed horizontal line marks the 100% saturation limit.
     """
     s = settings or PlotSettings()
     fig, ax = plt.subplots(figsize=(14, 5), dpi=100)

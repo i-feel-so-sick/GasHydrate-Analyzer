@@ -351,7 +351,7 @@ class ParsingSchemaDialog(ctk.CTkToplevel):
     def _detect_unit_category_and_value(self, raw_unit: str) -> tuple[str, str]:
         """
         Detect category and normalized preset value from raw unit.
-        Unknown units are kept as-is under 'Без категории'.
+        Unknown units are kept as-is under the uncategorized bucket.
         """
         unit = str(raw_unit).strip()
         if not unit:

@@ -460,7 +460,7 @@ class SetupConfigDialog(ctk.CTkToplevel):
     def _resolve_pressure_unit_from_schema(self) -> str:
         """
         Resolve pressure unit from parsing schema.
-        Fallback order: pressure column unit -> existing setup value -> default кПа.
+        Fallback order: pressure column unit -> existing setup value -> default kPa.
         """
         # 1) Preferred: explicit pressure column by name
         for item in self.data_columns:

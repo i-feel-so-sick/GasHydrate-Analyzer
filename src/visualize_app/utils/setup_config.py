@@ -116,12 +116,10 @@ class SetupConfig:
     id: str = field(default_factory=lambda: str(uuid.uuid4())[:8])
     name: str = ""
     description: str = ""
-    pressure_unit: str = "кПа"  # кПа, МПа, бар, атм
-    pressure_coefficient: float = (
-        1.0  # Коэффициент масштабирования давления (умножается на сырые значения)
-    )
-    vessel_volume: float = 0.0  # литры
-    water_volume: float = 0.0  # литры
+    pressure_unit: str = "кПа"  # kPa, MPa, bar, atm
+    pressure_coefficient: float = 1.0  # Pressure scaling coefficient applied to raw values.
+    vessel_volume: float = 0.0  # liters
+    water_volume: float = 0.0  # liters
     parameters: Dict[str, Any] = field(default_factory=dict)
     time_column: str = field(default_factory=lambda: DEFAULT_TIME_COLUMN)
     data_columns: List[Dict[str, Any]] = field(default_factory=get_default_data_columns)
