@@ -11,6 +11,8 @@
 
 from __future__ import annotations
 
+from typing import Any
+
 import pytest
 from app.domain.errors import ValidationError
 from app.domain.gas import resolve_gas
@@ -23,7 +25,7 @@ from app.domain.transition import TransitionInputs
 from app.domain.transition import compute_transition
 
 
-def _baseline_inputs(**overrides: object) -> TransitionInputs:
+def _baseline_inputs(**overrides: Any) -> TransitionInputs:
     """Общая заготовка параметров для тестов; override по ключу."""
     base = dict(
         gas=resolve_gas("co2"),

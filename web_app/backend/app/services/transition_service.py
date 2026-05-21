@@ -20,6 +20,7 @@ import json
 from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
+from typing import TypeVar
 
 from app.domain.channel import ChannelRole
 from app.domain.errors import NotFoundError
@@ -40,6 +41,8 @@ from app.services.parsing.excel_parser import ExcelDataParser
 from app.services.parsing.parser import DataParser
 from app.services.parsing.parser import ParsedDataset
 from app.services.parsing.parser import ParsedSeries
+
+T = TypeVar("T")
 
 
 @dataclass(frozen=True)
@@ -129,7 +132,7 @@ class TransitionService:
         return _to_dto(domain_result)
 
 
-def _require(value: object, field_name: str) -> object:
+def _require(value: T | None, field_name: str) -> T:
     """Убедиться, что обязательное поле ``TransitionRequest`` не пустое."""
     if value is None:
         raise ValidationError(f"Для расчёта §7 нужно заполнить поле '{field_name}'")

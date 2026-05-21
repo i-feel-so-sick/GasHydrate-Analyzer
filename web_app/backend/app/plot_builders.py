@@ -1,7 +1,6 @@
 from __future__ import annotations
 
-from typing import Dict
-from typing import List
+from typing import Any
 
 from visualize_app.models import ExperimentalData
 from visualize_app.services.solubility_engine import SolubilityResult
@@ -9,7 +8,10 @@ from visualize_app.utils.pressure_units import convert_pressure_series
 from visualize_app.utils.pressure_units import normalize_pressure_unit
 from visualize_app.utils.setup_config import SetupConfig
 
+from .schemas import ChartSpec
 from .schemas import PlotSettingsPayload
+
+PlotlyDict = dict[str, Any]
 
 PALETTE = [
     "#3b82f6",
@@ -100,8 +102,8 @@ def downsample_data(data: ExperimentalData, factor: int) -> ExperimentalData:
 def build_data_charts(
     data: ExperimentalData,
     settings: PlotSettingsPayload,
-) -> List[Dict]:
-    charts = []
+) -> list[ChartSpec]:
+    charts: list[ChartSpec] = []
     x_values = list(data.hours)
 
     for index, (column, values) in enumerate(data.series.items()):
@@ -109,11 +111,11 @@ def build_data_charts(
         color = PALETTE[index % len(PALETTE)]
         label = f"{column} ({unit})" if unit else column
         charts.append(
-            {
-                "id": column,
-                "title": column,
-                "description": "Временной ряд с интерактивным масштабированием и панорамированием.",
-                "traces": [
+            ChartSpec(
+                id=column,
+                title=column,
+                description="Временной ряд с интерактивным масштабированием и панорамированием.",
+                traces=[
                     {
                         "type": "scattergl",
                         "mode": "lines+markers" if settings.show_markers else "lines",
@@ -126,19 +128,19 @@ def build_data_charts(
                         "hovertemplate": f"<b>{column}</b><br>Время: %{{x:.3f}} ч<br>Значение: %{{y:.5g}}<extra></extra>",
                     }
                 ],
-                "layout": _base_layout(
+                layout=_base_layout(
                     title=column,
                     yaxis_title=label,
                     show_grid=settings.show_grid,
                     grid_alpha=settings.grid_alpha,
                 ),
-            }
+            )
         )
 
     return charts
 
 
-def build_solubility_charts(result: SolubilityResult) -> List[Dict]:
+def build_solubility_charts(result: SolubilityResult) -> list[ChartSpec]:
     time_values = result.time_hours.tolist()
     injection_times = [float(result.time_hours[index]) for index in result.injection_indices]
     vlines = [
@@ -155,11 +157,11 @@ def build_solubility_charts(result: SolubilityResult) -> List[Dict]:
         for x_value in injection_times
     ]
 
-    pressure_chart = {
-        "id": "pressure",
-        "title": "Давление",
-        "description": "Давление во времени с отметками подкачек газа.",
-        "traces": [
+    pressure_chart = ChartSpec(
+        id="pressure",
+        title="Давление",
+        description="Давление во времени с отметками подкачек газа.",
+        traces=[
             {
                 "type": "scattergl",
                 "mode": "lines",
@@ -184,18 +186,18 @@ def build_solubility_charts(result: SolubilityResult) -> List[Dict]:
                 "hovertemplate": "<b>Подкачка</b><br>Время: %{x:.3f} ч<br>%{y:.4f} бар<extra></extra>",
             },
         ],
-        "layout": _base_layout(
+        layout=_base_layout(
             title="Изменение давления во времени",
             yaxis_title="Давление (бар)",
             shapes=vlines,
         ),
-    }
+    )
 
-    accumulation_chart = {
-        "id": "accumulation",
-        "title": "Накопление CO₂",
-        "description": "Суммарное количество CO₂ в системе с учетом подкачек.",
-        "traces": [
+    accumulation_chart = ChartSpec(
+        id="accumulation",
+        title="Накопление CO₂",
+        description="Суммарное количество CO₂ в системе с учетом подкачек.",
+        traces=[
             {
                 "type": "scattergl",
                 "mode": "lines",
@@ -208,18 +210,18 @@ def build_solubility_charts(result: SolubilityResult) -> List[Dict]:
                 "hovertemplate": "<b>CO₂</b><br>Время: %{x:.3f} ч<br>%{y:.5f} моль<extra></extra>",
             }
         ],
-        "layout": _base_layout(
+        layout=_base_layout(
             title="Накопление CO₂ в системе",
             yaxis_title="Всего CO₂ (моль)",
             shapes=vlines,
         ),
-    }
+    )
 
-    saturation_chart = {
-        "id": "saturation",
-        "title": "Насыщение",
-        "description": "Степень насыщения раствора относительно предела растворимости.",
-        "traces": [
+    saturation_chart = ChartSpec(
+        id="saturation",
+        title="Насыщение",
+        description="Степень насыщения раствора относительно предела растворимости.",
+        traces=[
             {
                 "type": "scattergl",
                 "mode": "lines",
@@ -241,18 +243,18 @@ def build_solubility_charts(result: SolubilityResult) -> List[Dict]:
                 "hoverinfo": "skip",
             },
         ],
-        "layout": _base_layout(
+        layout=_base_layout(
             title="Степень насыщения раствора",
             yaxis_title="Насыщение (%)",
             yaxis_range=[0, 110],
             shapes=vlines,
         ),
-    }
+    )
 
     return [pressure_chart, accumulation_chart, saturation_chart]
 
 
-def preview_rows(data: ExperimentalData, limit: int = 10) -> List[Dict[str, float]]:
+def preview_rows(data: ExperimentalData, limit: int = 10) -> list[dict[str, float]]:
     rows = []
     for index in range(min(limit, len(data.hours))):
         row = {"Часы": float(data.hours[index])}
@@ -262,7 +264,7 @@ def preview_rows(data: ExperimentalData, limit: int = 10) -> List[Dict[str, floa
     return rows
 
 
-def result_summary(result: SolubilityResult) -> Dict[str, str]:
+def result_summary(result: SolubilityResult) -> dict[str, str]:
     return {
         "injection_count": str(len(result.injection_indices)),
         "pressure_min_bar": f"{float(result.pressure_bar.min()):.4f}",
@@ -277,9 +279,9 @@ def _base_layout(
     yaxis_title: str,
     show_grid: bool = True,
     grid_alpha: float = 0.24,
-    shapes: List[Dict] | None = None,
-    yaxis_range: List[float] | None = None,
-) -> Dict:
+    shapes: list[PlotlyDict] | None = None,
+    yaxis_range: list[float] | None = None,
+) -> PlotlyDict:
     return {
         "title": {"text": title, "x": 0.03, "font": {"size": 20, "color": "#e5eefc"}},
         "paper_bgcolor": "rgba(0,0,0,0)",

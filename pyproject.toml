@@ -61,7 +61,7 @@ pythonVersion = "3.10"
 typeCheckingMode = "basic"
 venvPath = "."
 venv = ".venv"
-include = ["src/visualize_app", "main.py"]
+include = ["src/visualize_app", "web_app/backend", "main.py"]
 exclude = [
     "src/visualize_app/ui/main_window_old.py",
     "src/visualize_app/config/experiment_config.py",
@@ -69,6 +69,6 @@ exclude = [
     "dist",
     ".venv",
 ]
-extraPaths = ["src"]
+extraPaths = ["src", "web_app/backend"]
 reportOptionalMemberAccess = "none"
 reportAttributeAccessIssue = "none"
