@@ -16,6 +16,7 @@
 from __future__ import annotations
 
 import bisect
+import json
 from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
@@ -24,7 +25,10 @@ from app.domain.channel import ChannelRole
 from app.domain.errors import NotFoundError
 from app.domain.errors import ValidationError
 from app.domain.gas import resolve_gas
+from app.domain.installation import Installation
 from app.domain.installation import resolve_installation
+from app.domain.method import MethodKey
+from app.domain.method import MethodStatus
 from app.domain.solution import resolve_solution
 from app.domain.transition import TransitionInputs
 from app.domain.transition import TransitionResult as DomainTransitionResult
@@ -35,12 +39,14 @@ from app.schemas.transition import TransitionResult as TransitionResultDTO
 from app.services.parsing.excel_parser import ExcelDataParser
 from app.services.parsing.parser import DataParser
 from app.services.parsing.parser import ParsedDataset
+from app.services.parsing.parser import ParsedSeries
 
 
 @dataclass(frozen=True)
 class _MarkerValues:
     """Значения давления и температуры, найденные в точке маркера."""
 
+    index: int
     pressure_kpa: float
     temperature_c: float
 
@@ -55,7 +61,13 @@ class TransitionService:
     def __init__(self, *, parser: DataParser | None = None) -> None:
         self._parser: DataParser = parser or ExcelDataParser()
 
-    def compute(self, *, request: TransitionRequest, file_path: Path) -> TransitionResultDTO:
+    def compute(
+        self,
+        *,
+        request: TransitionRequest,
+        file_path: Path,
+        file_metadata: dict[str, str] | None = None,
+    ) -> TransitionResultDTO:
         """Выполнить расчёт §7 по загруженному файлу и параметрам.
 
         Args:
@@ -72,11 +84,12 @@ class TransitionService:
                 $N$) или точки маркеров не находятся в файле.
         """
         config = request.config
-        installation_key = _require(config.installation, "installation")
-        gas_key = _require(config.gas, "gas")
-        method_key = config.method  # используется пока только для audit-лога.
+        installation_key = str(_require(config.installation, "installation"))
+        gas_key = str(_require(config.gas, "gas"))
+        method_key = str(_require(config.method, "method"))
 
         installation = resolve_installation(installation_key)
+        _validate_method(installation, method_key)
         gas = resolve_gas(gas_key, fraction_a=config.gas_fraction_a)
         solution = resolve_solution(
             config.electrolyte, mass_fraction=config.electrolyte_mass_fraction
@@ -87,9 +100,17 @@ class TransitionService:
         m_s_g = _require(config.m_s_g, "m_s_g")
         m_g_g = _require(config.m_g_g, "m_g_g")
 
-        dataset = self._parser.parse(file_path, profile=installation.channel_profile())
+        metadata = file_metadata or {}
+        dataset = self._parser.parse(
+            file_path,
+            profile=installation.channel_profile(),
+            column_overrides=_column_overrides_from_metadata(metadata),
+            time_column=metadata.get("time_column") or None,
+        )
         initial = _resolve_marker(dataset, request.marker_initial)
         final = _resolve_marker(dataset, request.marker_final)
+        if final.index <= initial.index:
+            raise ValidationError("Маркер конца должен быть позже маркера начала")
 
         inputs = TransitionInputs(
             gas=gas,
@@ -105,7 +126,6 @@ class TransitionService:
         )
 
         domain_result = compute_transition(inputs)
-        _ = method_key  # зарезервировано для логирования/аудита.
         return _to_dto(domain_result)
 
 
@@ -114,6 +134,52 @@ def _require(value: object, field_name: str) -> object:
     if value is None:
         raise ValidationError(f"Для расчёта §7 нужно заполнить поле '{field_name}'")
     return value
+
+
+def _validate_method(installation: Installation, method_key: str) -> None:
+    """Проверить, что выбранная методика поддержана и реализована для установки."""
+    try:
+        parsed_method = MethodKey(method_key)
+    except ValueError as exc:
+        raise ValidationError(f"Методика '{method_key}' не зарегистрирована") from exc
+
+    available = {method.key: method for method in installation.available_methods()}
+    method = available.get(parsed_method)
+    if method is None:
+        raise ValidationError(f"Методика '{method_key}' недоступна для выбранной установки")
+    if parsed_method != MethodKey.GAS_LIQUID_TRANSITION:
+        raise ValidationError(
+            "Расчёт §7 доступен только для методики "
+            "'Измерение газа и жидкости, перешедшего в гидрат'"
+        )
+    if method.status != MethodStatus.ACTIVE:
+        raise ValidationError(f"Методика '{method.label}' ещё не реализована")
+
+
+def _column_overrides_from_metadata(
+    metadata: dict[str, str],
+) -> dict[ChannelRole, str] | None:
+    """Восстановить роль → колонка из metadata файла, сохранённой при анализе."""
+    raw_json = metadata.get("column_overrides_json")
+    if not raw_json:
+        return None
+    try:
+        raw = json.loads(raw_json)
+    except json.JSONDecodeError as exc:
+        raise ValidationError("Некорректный сохранённый маппинг каналов") from exc
+    if not isinstance(raw, dict):
+        raise ValidationError("Сохранённый маппинг каналов должен быть объектом")
+
+    parsed: dict[ChannelRole, str] = {}
+    for key, value in raw.items():
+        if not value:
+            continue
+        try:
+            role = ChannelRole(str(key))
+        except ValueError as exc:
+            raise ValidationError(f"Неизвестная роль канала в metadata: '{key}'") from exc
+        parsed[role] = str(value)
+    return parsed or None
 
 
 def _resolve_marker(dataset: ParsedDataset, marker: MarkerPointPayload) -> _MarkerValues:
@@ -146,18 +212,38 @@ def _resolve_marker(dataset: ParsedDataset, marker: MarkerPointPayload) -> _Mark
     if pressure_series is None:
         raise ValidationError("В файле отсутствует канал давления, расчёт §7 невозможен")
 
-    temperature_series = dataset.get(ChannelRole.GAS_TEMPERATURE) or dataset.get(
-        ChannelRole.LIQUID_TEMPERATURE
-    )
+    temperature_series = _resolve_temperature_series(dataset)
     if temperature_series is None:
-        raise ValidationError(
-            "В файле отсутствует канал температуры (газ/жидкость) — расчёт §7 невозможен"
-        )
+        raise ValidationError("В файле отсутствует канал температуры — расчёт §7 невозможен")
 
     return _MarkerValues(
+        index=index,
         pressure_kpa=float(pressure_series.values[index]),
         temperature_c=float(temperature_series.values[index]),
     )
+
+
+def _resolve_temperature_series(dataset: ParsedDataset) -> ParsedSeries | None:
+    """Выбрать температурный канал для §7.
+
+    Для Автоклава/Малой установки/Бочки приоритет у температуры газа, затем
+    жидкости. Для Смотрового окна, где по ТЗ есть шесть термопар без роли
+    gas/liquid, берём первую доступную термопару.
+    """
+    for role in (
+        ChannelRole.GAS_TEMPERATURE,
+        ChannelRole.LIQUID_TEMPERATURE,
+        ChannelRole.TEMPERATURE_1,
+        ChannelRole.TEMPERATURE_2,
+        ChannelRole.TEMPERATURE_3,
+        ChannelRole.TEMPERATURE_4,
+        ChannelRole.TEMPERATURE_5,
+        ChannelRole.TEMPERATURE_6,
+    ):
+        series = dataset.get(role)
+        if series is not None:
+            return series
+    return None
 
 
 def _index_of_timestamp(timestamps: tuple[str, ...], target_iso: str) -> int:

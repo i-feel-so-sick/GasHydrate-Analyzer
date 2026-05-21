@@ -3,11 +3,25 @@ import type { ExperimentConfig, ReferenceResponse } from "../lib/types";
 type Props = {
   reference: ReferenceResponse | null;
   config: ExperimentConfig;
+  columns: string[];
+  timeColumn: string | null;
+  columnOverrides: Record<string, string>;
   onChange: (patch: Partial<ExperimentConfig>) => void;
+  onTimeColumnChange: (value: string | null) => void;
+  onColumnOverrideChange: (next: Record<string, string>) => void;
 };
 
 /** Cascading config form for ТЗ §1–§7: installation, gas, solution, masses. */
-export function ExperimentDropdown({ reference, config, onChange }: Props) {
+export function ExperimentDropdown({
+  reference,
+  config,
+  columns,
+  timeColumn,
+  columnOverrides,
+  onChange,
+  onTimeColumnChange,
+  onColumnOverrideChange,
+}: Props) {
   if (!reference) {
     return (
       <div className="dd-body">
@@ -29,28 +43,46 @@ export function ExperimentDropdown({ reference, config, onChange }: Props) {
 
   function handleInstallation(key: string) {
     const inst = reference!.installations.find((i) => i.key === key);
+    const defaultVolume =
+      inst && inst.default_volume_m3 > 0 ? inst.default_volume_m3 : null;
     onChange({
       installation: key || null,
-      reactor_volume_m3:
-        config.reactor_volume_m3 ?? inst?.default_volume_m3 ?? null,
-      method: inst?.methods[0]?.key ?? null,
+      reactor_volume_m3: defaultVolume,
+      method: activeMethodKey(inst),
     });
   }
 
   function handleGas(key: string) {
     const g = reference!.gases.find((x) => x.key === key);
+    const fraction = g?.is_mixture ? g.default_fraction_a ?? 0.5 : null;
     onChange({
       gas: key || null,
-      gas_fraction_a: g?.is_mixture ? g.default_fraction_a ?? 0.5 : null,
+      gas_fraction_a: fraction,
+      stoichiometric_number: getDefaultStoichiometricNumber(g, fraction),
+    });
+  }
+
+  function handleGasFraction(value: string) {
+    const fraction = value === "" ? null : Number(value);
+    onChange({
+      gas_fraction_a: fraction,
+      stoichiometric_number: getDefaultStoichiometricNumber(gas, fraction),
     });
   }
 
   function handleElectrolyte(key: string) {
     onChange({
-      electrolyte: key || null,
+      electrolyte: key || "none",
       electrolyte_mass_fraction:
         key && key !== "none" ? config.electrolyte_mass_fraction ?? 0.03 : null,
     });
+  }
+
+  function handleColumnOverride(role: string, value: string) {
+    const next = { ...columnOverrides };
+    if (value) next[role] = value;
+    else delete next[role];
+    onColumnOverrideChange(next);
   }
 
   return (
@@ -94,10 +126,10 @@ export function ExperimentDropdown({ reference, config, onChange }: Props) {
                 <option
                   key={m.key}
                   value={m.key}
-                  disabled={m.status !== "ready"}
+                  disabled={m.status !== "active"}
                 >
                   {m.label}
-                  {m.status !== "ready" ? " · в разработке" : ""}
+                  {m.status !== "active" ? " · в разработке" : ""}
                 </option>
               ))}
             </select>
@@ -109,7 +141,11 @@ export function ExperimentDropdown({ reference, config, onChange }: Props) {
               type="number"
               step="0.0001"
               value={config.reactor_volume_m3 ?? ""}
-              placeholder={installation?.default_volume_m3.toString() ?? "0.001"}
+              placeholder={
+                installation && installation.default_volume_m3 > 0
+                  ? installation.default_volume_m3.toString()
+                  : "укажите вручную"
+              }
               onChange={(e) =>
                 onChange({
                   reactor_volume_m3:
@@ -127,7 +163,7 @@ export function ExperimentDropdown({ reference, config, onChange }: Props) {
               type="number"
               step="0.1"
               value={config.stoichiometric_number ?? ""}
-              placeholder="6"
+              placeholder={gas?.default_stoichiometric_number?.toString() ?? "N"}
               onChange={(e) =>
                 onChange({
                   stoichiometric_number:
@@ -170,17 +206,60 @@ export function ExperimentDropdown({ reference, config, onChange }: Props) {
                 min="0"
                 max="1"
                 value={config.gas_fraction_a ?? ""}
-                onChange={(e) =>
-                  onChange({
-                    gas_fraction_a:
-                      e.target.value === "" ? null : Number(e.target.value),
-                  })
-                }
+                onChange={(e) => handleGasFraction(e.target.value)}
               />
             </div>
           )}
         </div>
       </div>
+
+      {/* ── Маппинг каналов ───────────────────────── */}
+      {installation && (
+        <div className="exp-section">
+          <div className="exp-section__title">Каналы файла</div>
+          <div className="field-grid">
+            <div className="field">
+              <label>Столбец времени</label>
+              <select
+                className="input"
+                value={timeColumn ?? ""}
+                onChange={(e) => onTimeColumnChange(e.target.value || null)}
+                disabled={columns.length === 0}
+              >
+                <option value="">Время</option>
+                {columns.map((column) => (
+                  <option key={column} value={column}>
+                    {column}
+                  </option>
+                ))}
+              </select>
+            </div>
+            {installation.channels.map((channel) => (
+              <div className="field" key={channel.role}>
+                <label>
+                  {channel.label}
+                  {!channel.required ? " (необяз.)" : ""}
+                </label>
+                <select
+                  className="input"
+                  value={columnOverrides[channel.role] ?? ""}
+                  onChange={(e) =>
+                    handleColumnOverride(channel.role, e.target.value)
+                  }
+                  disabled={columns.length === 0}
+                >
+                  <option value="">{channel.default_column}</option>
+                  {columns.map((column) => (
+                    <option key={column} value={column}>
+                      {column}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
 
       {/* ── Раствор ────────────────────────────────── */}
       <div className="exp-section">
@@ -193,10 +272,10 @@ export function ExperimentDropdown({ reference, config, onChange }: Props) {
               value={config.electrolyte ?? ""}
               onChange={(e) => handleElectrolyte(e.target.value)}
             >
-              <option value="">— выбрать —</option>
+              <option value="none">Чистая вода</option>
               {reference.electrolytes.map((e) => (
                 <option key={e.key} value={e.key}>
-                  {e.label}
+                  {e.label} · ρ {e.density_kg_m3} кг/м³
                 </option>
               ))}
             </select>
@@ -282,4 +361,32 @@ export function ExperimentDropdown({ reference, config, onChange }: Props) {
       </div>
     </div>
   );
+}
+
+function activeMethodKey(
+  installation: ReferenceResponse["installations"][number] | undefined,
+): string | null {
+  return installation?.methods.find((m) => m.status === "active")?.key ?? null;
+}
+
+function getDefaultStoichiometricNumber(
+  gas: ReferenceResponse["gases"][number] | undefined,
+  fractionA: number | null,
+): number | null {
+  if (!gas) return null;
+  if (!gas.is_mixture) return gas.default_stoichiometric_number ?? null;
+
+  const first = gas.components[0]?.default_stoichiometric_number;
+  const second = gas.components[1]?.default_stoichiometric_number;
+  if (
+    first === null ||
+    first === undefined ||
+    second === null ||
+    second === undefined
+  ) {
+    return gas.default_stoichiometric_number ?? null;
+  }
+
+  const x1 = fractionA ?? gas.default_fraction_a ?? 0.5;
+  return x1 * first + (1 - x1) * second;
 }

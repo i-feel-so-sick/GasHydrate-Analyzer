@@ -68,6 +68,17 @@ class Gas(ABC):
     def is_mixture(self) -> bool:
         """Признак смеси (True для смесей, False для чистых газов)."""
 
+    @property
+    @abstractmethod
+    def default_stoichiometric_number(self) -> float | None:
+        """Справочное идеальное число гидратации ``N`` для расчёта §7.
+
+        Для смесей возвращается эффективное значение по молярным долям, если
+        оба компонента имеют справочное ``N``. Пользователь всё равно может
+        переопределить значение в UI, потому что фактическое заполнение клеток
+        зависит от условий эксперимента.
+        """
+
 
 @dataclass(frozen=True)
 class PureGas(Gas):
@@ -78,12 +89,14 @@ class PureGas(Gas):
         label_value: Человекочитаемое название (например, «CO₂»).
         molar_mass_value: Молярная масса, кг/моль.
         hydrate_structure: Структура гидрата (КС-I / КС-II), справочно.
+        default_stoichiometric_number_value: Идеальное число гидратации ``N``.
     """
 
     key_value: GasKey
     label_value: str
     molar_mass_value: float
     hydrate_structure: HydrateStructure | None = None
+    default_stoichiometric_number_value: float | None = None
 
     @property
     def key(self) -> str:
@@ -100,6 +113,10 @@ class PureGas(Gas):
     @property
     def is_mixture(self) -> bool:
         return False
+
+    @property
+    def default_stoichiometric_number(self) -> float | None:
+        return self.default_stoichiometric_number_value
 
 
 @dataclass(frozen=True)
@@ -162,6 +179,14 @@ class GasMixture(Gas):
     def is_mixture(self) -> bool:
         return True
 
+    @property
+    def default_stoichiometric_number(self) -> float | None:
+        n_a = self.component_a.default_stoichiometric_number
+        n_b = self.component_b.default_stoichiometric_number
+        if n_a is None or n_b is None:
+            return None
+        return self.fraction_a * n_a + self.fraction_b * n_b
+
     def with_fraction(self, fraction_a: float) -> "GasMixture":
         """Вернуть новую смесь с изменённой долей первого компонента.
 
@@ -188,21 +213,29 @@ _R134A = PureGas(
     key_value=GasKey.R134A,
     label_value="R134a (C₂H₂F₄)",
     molar_mass_value=0.10203,
+    hydrate_structure=HydrateStructure.KS_II,
+    default_stoichiometric_number_value=17.0,
 )
 _R32 = PureGas(
     key_value=GasKey.R32,
     label_value="R32 (CH₂F₂)",
     molar_mass_value=0.05202,
+    hydrate_structure=HydrateStructure.KS_I,
+    default_stoichiometric_number_value=5.75,
 )
 _CO2 = PureGas(
     key_value=GasKey.CO2,
     label_value="CO₂",
     molar_mass_value=0.04401,
+    hydrate_structure=HydrateStructure.KS_I,
+    default_stoichiometric_number_value=5.75,
 )
 _SF6 = PureGas(
     key_value=GasKey.SF6,
     label_value="SF₆",
     molar_mass_value=0.14605,
+    hydrate_structure=HydrateStructure.KS_II,
+    default_stoichiometric_number_value=17.0,
 )
 
 
@@ -273,18 +306,33 @@ def serialize_gas(gas: Gas) -> dict[str, Any]:
         "label": gas.label,
         "molar_mass": gas.molar_mass,
         "is_mixture": gas.is_mixture,
+        "default_stoichiometric_number": gas.default_stoichiometric_number,
     }
+    if isinstance(gas, PureGas) and gas.hydrate_structure is not None:
+        payload["hydrate_structure"] = gas.hydrate_structure.value
     if isinstance(gas, GasMixture):
         payload["components"] = [
             {
                 "key": gas.component_a.key,
                 "label": gas.component_a.label,
                 "molar_mass": gas.component_a.molar_mass,
+                "hydrate_structure": (
+                    gas.component_a.hydrate_structure.value
+                    if gas.component_a.hydrate_structure is not None
+                    else None
+                ),
+                "default_stoichiometric_number": (gas.component_a.default_stoichiometric_number),
             },
             {
                 "key": gas.component_b.key,
                 "label": gas.component_b.label,
                 "molar_mass": gas.component_b.molar_mass,
+                "hydrate_structure": (
+                    gas.component_b.hydrate_structure.value
+                    if gas.component_b.hydrate_structure is not None
+                    else None
+                ),
+                "default_stoichiometric_number": (gas.component_b.default_stoichiometric_number),
             },
         ]
         payload["default_fraction_a"] = gas.fraction_a

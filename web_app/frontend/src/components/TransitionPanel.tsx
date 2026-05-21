@@ -4,6 +4,10 @@ type Props = {
   result: TransitionResult | null;
   isComputing: boolean;
   error: string;
+  /** True when both ini & fin markers have been set by the user. */
+  markersSet?: boolean;
+  /** List of human-readable field names that are still null/missing. */
+  missingFields?: string[];
 };
 
 function fmt(value: number, digits = 3): string {
@@ -43,7 +47,13 @@ const intermediateRows: Array<{
  * Display block for ТЗ §7 results: K_g/K_s headlined, all intermediates
  * laid out as a definition list. Empty state when no result yet.
  */
-export function TransitionPanel({ result, isComputing, error }: Props) {
+export function TransitionPanel({
+  result,
+  isComputing,
+  error,
+  markersSet,
+  missingFields,
+}: Props) {
   if (error) {
     return (
       <div className="transition-panel">
@@ -56,6 +66,9 @@ export function TransitionPanel({ result, isComputing, error }: Props) {
   }
 
   if (!result) {
+    // Markers set but experiment config incomplete → show what's missing
+    const needsFields = markersSet && missingFields && missingFields.length > 0;
+
     return (
       <div className="transition-panel">
         <div className="transition-panel__header">
@@ -63,9 +76,23 @@ export function TransitionPanel({ result, isComputing, error }: Props) {
           <span className="transition-panel__hint">
             {isComputing
               ? "Считаю…"
+              : needsFields
+              ? "Маркеры установлены — осталось заполнить параметры эксперимента"
               : "Выберите начало и конец на графике, заполните параметры эксперимента"}
           </span>
         </div>
+        {needsFields && (
+          <div className="transition-panel__missing">
+            <span className="transition-panel__missing-label">
+              Не заполнено:
+            </span>
+            <ul className="transition-panel__missing-list">
+              {missingFields!.map((f) => (
+                <li key={f}>{f}</li>
+              ))}
+            </ul>
+          </div>
+        )}
       </div>
     );
   }

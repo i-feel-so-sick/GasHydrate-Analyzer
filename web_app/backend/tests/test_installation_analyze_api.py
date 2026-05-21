@@ -105,3 +105,24 @@ def test_analyze_supports_column_overrides(autoclave_xlsx: Path) -> None:
     data = response.json()
     roles = {chart["role"] for chart in data["charts"]}
     assert "pressure" in roles
+
+
+def test_analyze_accepts_csv_exports(autoclave_xlsx: Path) -> None:
+    """Лабораторные CSV-выгрузки должны проходить тот же role-based pipeline."""
+    import pandas as pd
+
+    dataframe = pd.read_excel(autoclave_xlsx)
+    csv_path = autoclave_xlsx.with_suffix(".csv")
+    dataframe.to_csv(csv_path, index=False)
+
+    with TestClient(app) as client:
+        response = _post_analyze(client, csv_path, {"installation": "autoclave"})
+
+    assert response.status_code == 200, response.text
+    data = response.json()
+    assert data["row_count"] == 60
+    assert {chart["role"] for chart in data["charts"]} == {
+        "pressure",
+        "gas_temperature",
+        "liquid_temperature",
+    }

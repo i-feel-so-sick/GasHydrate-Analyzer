@@ -34,6 +34,10 @@ class TestPureGas:
         with pytest.raises(ValidationError):
             resolve_gas("co2", fraction_a=0.5)
 
+    def test_default_stoichiometry_matches_structure(self) -> None:
+        assert resolve_gas("co2").default_stoichiometric_number == pytest.approx(5.75)
+        assert resolve_gas("sf6").default_stoichiometric_number == pytest.approx(17.0)
+
 
 class TestGasMixture:
     """Тесты бинарных смесей (ТЗ §2.5–§2.6)."""
@@ -51,6 +55,7 @@ class TestGasMixture:
         expected = 0.2 * 0.10203 + 0.8 * 0.04401
         assert math.isclose(mix.molar_mass, expected, rel_tol=1e-12)
         assert mix.fraction_b == pytest.approx(0.8)
+        assert mix.default_stoichiometric_number == pytest.approx(0.2 * 17.0 + 0.8 * 5.75)
 
     @pytest.mark.parametrize("bad_fraction", [-0.01, 1.01, 2.0])
     def test_invalid_fraction_raises(self, bad_fraction: float) -> None:

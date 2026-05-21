@@ -62,12 +62,13 @@ class TestBaseline:
         # §7.10 / §7.11
         assert result.V_s_m3 == pytest.approx(1.0e-4)
         assert result.V_g_m3 == pytest.approx(9.0e-4)
-        # §7.12
+        # §7.12: масса газа по балансу свободной газовой фазы.
         mu = 0.04401
-        numerator = (-500_000.0) * 293.15 - 3_000_000.0 * 15.0
-        denominator = GAS_CONSTANT_R * 293.15 * 15.0
-        delta_m_expected = 9.0e-4 * mu * numerator / denominator
+        delta_m_expected = (
+            9.0e-4 * mu / GAS_CONSTANT_R * (3_000_000.0 / 293.15 - 2_500_000.0 / 278.15)
+        )
         assert result.delta_m_kg == pytest.approx(delta_m_expected, rel=1e-12)
+        assert result.delta_m_kg > 0
         # §7.13
         assert result.K_g_percent == pytest.approx(delta_m_expected * 100.0 / 0.01, rel=1e-12)
         # §7.14
@@ -104,13 +105,14 @@ class TestGasMixture:
 class TestValidation:
     """Проверка инвариантов входных данных."""
 
-    def test_delta_t_non_positive_raises(self) -> None:
-        with pytest.raises(ValidationError, match="ΔT"):
-            compute_transition(_baseline_inputs(T_ini_C=5.0, T_fin_C=20.0))
+    def test_delta_t_non_positive_warns(self) -> None:
+        result = compute_transition(_baseline_inputs(T_ini_C=5.0, T_fin_C=20.0))
+        assert any("ΔT" in warning for warning in result.warnings)
 
-    def test_equal_temperatures_raises(self) -> None:
-        with pytest.raises(ValidationError):
-            compute_transition(_baseline_inputs(T_fin_C=20.0))
+    def test_equal_temperatures_allowed(self) -> None:
+        result = compute_transition(_baseline_inputs(T_fin_C=20.0))
+        assert result.delta_T_K == pytest.approx(0.0)
+        assert any("ΔT" in warning for warning in result.warnings)
 
     def test_negative_mass_raises(self) -> None:
         with pytest.raises(ValidationError, match="раствора"):

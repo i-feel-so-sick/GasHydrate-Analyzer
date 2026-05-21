@@ -47,6 +47,8 @@ class GasComponentInfo(BaseModel):
     key: str
     label: str
     molar_mass: float
+    hydrate_structure: str | None = None
+    default_stoichiometric_number: float | None = None
 
 
 class GasInfo(BaseModel):
@@ -56,6 +58,8 @@ class GasInfo(BaseModel):
     label: str
     molar_mass: float
     is_mixture: bool
+    hydrate_structure: str | None = None
+    default_stoichiometric_number: float | None = None
     components: list[GasComponentInfo] = Field(default_factory=list)
     default_fraction_a: float | None = None
 
@@ -66,6 +70,7 @@ class ElectrolyteInfo(BaseModel):
     key: str
     label: str
     density_kg_m3: float
+    molar_mass_kg_mol: float
 
 
 class PromoterInfo(BaseModel):

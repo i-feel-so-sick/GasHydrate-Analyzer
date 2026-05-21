@@ -56,7 +56,11 @@ def compute_transition_endpoint(request: TransitionRequest) -> TransitionResult:
     service: TransitionService = get_transition_service()
 
     try:
-        return service.compute(request=request, file_path=entry.path)
+        return service.compute(
+            request=request,
+            file_path=entry.path,
+            file_metadata=entry.metadata,
+        )
     except NotFoundError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
     except ValidationError as exc:

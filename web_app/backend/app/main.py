@@ -37,6 +37,7 @@ from .schemas import DataColumnSchema
 from .schemas import FileInspectionResponse
 from .schemas import PlotSettingsPayload
 from .schemas import SetupPayload
+from .services.parsing.table_reader import read_tabular_file
 
 app = FastAPI(title="GasHydrate-Analyzer Web API", version="0.2.0")
 
@@ -76,7 +77,7 @@ async def inspect_file(file: UploadFile = File(...)) -> FileInspectionResponse:
     suffix = Path(file.filename or "dataset.xlsx").suffix or ".xlsx"
     temp_path = await _write_upload_to_temp(file, suffix)
     try:
-        dataframe = pd.read_excel(temp_path, nrows=8)
+        dataframe = read_tabular_file(temp_path, nrows=8)
         columns = [str(column) for column in dataframe.columns]
         preview = _sanitize_preview(dataframe.head(8).to_dict(orient="records"))
         suggested_time = _suggest_time_column(columns)

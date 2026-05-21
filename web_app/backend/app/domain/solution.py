@@ -44,23 +44,40 @@ class ElectrolyteKey(str, Enum):
 
 @dataclass(frozen=True)
 class Electrolyte:
-    """Электролит с фиксированной плотностью (ТЗ §4).
+    """Электролит с фиксированной плотностью и молярной массой (ТЗ §4).
 
     Attributes:
         key: Ключ в реестре.
         label: Человекочитаемое название (формула).
         density_kg_m3: Плотность сухого электролита, кг/м³.
+        molar_mass_kg_mol: Молярная масса электролита, кг/моль (ТЗ §4).
     """
 
     key: ElectrolyteKey
     label: str
     density_kg_m3: float
+    molar_mass_kg_mol: float
 
 
 ELECTROLYTE_REGISTRY: dict[ElectrolyteKey, Electrolyte] = {
-    ElectrolyteKey.NACL: Electrolyte(key=ElectrolyteKey.NACL, label="NaCl", density_kg_m3=2160.0),
-    ElectrolyteKey.LIOH: Electrolyte(key=ElectrolyteKey.LIOH, label="LiOH", density_kg_m3=1460.0),
-    ElectrolyteKey.LICL: Electrolyte(key=ElectrolyteKey.LICL, label="LiCl", density_kg_m3=2070.0),
+    ElectrolyteKey.NACL: Electrolyte(
+        key=ElectrolyteKey.NACL,
+        label="NaCl",
+        density_kg_m3=2160.0,
+        molar_mass_kg_mol=0.05844,
+    ),
+    ElectrolyteKey.LIOH: Electrolyte(
+        key=ElectrolyteKey.LIOH,
+        label="LiOH",
+        density_kg_m3=1460.0,
+        molar_mass_kg_mol=0.02395,
+    ),
+    ElectrolyteKey.LICL: Electrolyte(
+        key=ElectrolyteKey.LICL,
+        label="LiCl",
+        density_kg_m3=2070.0,
+        molar_mass_kg_mol=0.04239,
+    ),
 }
 
 
@@ -142,6 +159,24 @@ class SolutionWithElectrolyte(Solution):
         inv = w / self.electrolyte.density_kg_m3 + (1.0 - w) / WATER_DENSITY
         return 1.0 / inv
 
+    @property
+    def molar_mass(self) -> float:
+        """Эффективная молярная масса раствора (ТЗ §4).
+
+        Рассчитывается по аналогии с плотностью:
+
+        .. math::
+
+            \\mu_{sol} = \\frac{1}{\\frac{w}{\\mu_{el}} + \\frac{1 - w}{\\mu_{water}}}
+
+        где $w$ — массовая доля электролита.
+        """
+        w = self.mass_fraction
+        if w == 0.0:
+            return WATER_MOLAR_MASS
+        inv = w / self.electrolyte.molar_mass_kg_mol + (1.0 - w) / WATER_MOLAR_MASS
+        return 1.0 / inv
+
     def describe(self) -> dict[str, Any]:
         return {
             "type": "solution_with_electrolyte",
@@ -149,6 +184,7 @@ class SolutionWithElectrolyte(Solution):
             "electrolyte_label": self.electrolyte.label,
             "mass_fraction": self.mass_fraction,
             "density_kg_m3": self.density_kg_m3,
+            "molar_mass_kg_mol": self.molar_mass,
         }
 
 

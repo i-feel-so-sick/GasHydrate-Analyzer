@@ -1413,6 +1413,44 @@ kbd {
   gap: 4px;
 }
 
+/* "Missing fields" diagnostic block — shown when markers are set but config incomplete */
+.transition-panel__missing {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 6px 10px;
+  padding: 10px 14px;
+  border-radius: 7px;
+  background: color-mix(in srgb, var(--accent) 8%, transparent);
+  border: 1px solid color-mix(in srgb, var(--accent) 30%, transparent);
+}
+
+.transition-panel__missing-label {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--accent);
+  white-space: nowrap;
+}
+
+.transition-panel__missing-list {
+  list-style: none;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 8px;
+  padding: 0;
+  margin: 0;
+}
+
+.transition-panel__missing-list li {
+  font-size: 11.5px;
+  color: var(--text-2);
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  padding: 1px 7px;
+  white-space: nowrap;
+}
+
 .transition-panel__highlights {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));

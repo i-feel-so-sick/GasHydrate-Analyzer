@@ -15,8 +15,13 @@ from app.main import app
 from fastapi.testclient import TestClient
 
 
-def _upload_and_get_token(client: TestClient, file_path: Path) -> dict:
+def _upload_and_get_token(
+    client: TestClient,
+    file_path: Path,
+    request: dict | None = None,
+) -> dict:
     """Загрузить файл для Автоклава, вернуть полный JSON ответа."""
+    request_payload = request or {"installation": "autoclave"}
     with file_path.open("rb") as handle:
         response = client.post(
             "/api/installations/analyze",
@@ -27,7 +32,7 @@ def _upload_and_get_token(client: TestClient, file_path: Path) -> dict:
                     "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
                 )
             },
-            data={"request": json.dumps({"installation": "autoclave"})},
+            data={"request": json.dumps(request_payload)},
         )
     assert response.status_code == 200, response.text
     return response.json()
@@ -72,10 +77,12 @@ def test_transition_end_to_end(autoclave_xlsx: Path) -> None:
     # §7.9: ΔT > 0 (раствор охлаждался)
     assert data["delta_T_K"] > 0
 
-    # $K_g$ и $K_s$ — конечные числа (знак зависит от формулы §7.12 и
-    # выбранных точек, проверен в ``test_transition.py``).
+    # $K_g$ и $K_s$ должны быть положительными в штатном сценарии падения P/T.
     assert isinstance(data["K_g_percent"], (int, float))
     assert isinstance(data["K_s_percent"], (int, float))
+    assert data["delta_m_kg"] > 0
+    assert data["K_g_percent"] > 0
+    assert data["K_s_percent"] > 0
 
     # $V_g > 0$: раствор не занял весь реактор.
     assert data["V_g_m3"] > 0
@@ -111,7 +118,7 @@ def test_transition_returns_404_for_unknown_token() -> None:
 
 
 def test_transition_rejects_reversed_markers(autoclave_xlsx: Path) -> None:
-    """Если маркеры выбраны так, что ΔT ≤ 0 — получаем 400."""
+    """Если конец выбран раньше начала — получаем 400."""
     with TestClient(app) as client:
         analyze = _upload_and_get_token(client, autoclave_xlsx)
         timestamps = analyze["timestamps_iso"]
@@ -126,7 +133,7 @@ def test_transition_rejects_reversed_markers(autoclave_xlsx: Path) -> None:
         response = client.post("/api/transition", json=request_body)
 
     assert response.status_code == 400
-    assert "ΔT" in response.json()["detail"] or "температур" in response.json()["detail"]
+    assert "Маркер конца" in response.json()["detail"]
 
 
 def test_transition_requires_mandatory_fields(autoclave_xlsx: Path) -> None:
@@ -179,3 +186,36 @@ def test_transition_uses_file_values_not_payload(autoclave_xlsx: Path) -> None:
     assert data["P_ini_Pa"] == 3_000_000.0
     # T_ini_K = 20 °C + 273.15 = 293.15 К
     assert data["T_ini_K"] == 293.15
+
+
+def test_transition_reuses_column_overrides_from_analyze(autoclave_xlsx: Path) -> None:
+    """Маппинг колонок, выбранный на /analyze, должен применяться и в /transition."""
+    import pandas as pd
+
+    dataframe = pd.read_excel(autoclave_xlsx)
+    dataframe = dataframe.rename(columns={"Давление": "P, кПа"})
+    patched = autoclave_xlsx.with_name("autoclave_pressure_override.xlsx")
+    dataframe.to_excel(patched, index=False)
+
+    with TestClient(app) as client:
+        analyze = _upload_and_get_token(
+            client,
+            patched,
+            {
+                "installation": "autoclave",
+                "column_overrides": {"pressure": "P, кПа"},
+            },
+        )
+        timestamps = analyze["timestamps_iso"]
+        response = client.post(
+            "/api/transition",
+            json={
+                "file_token": analyze["file_token"],
+                "config": _baseline_config(),
+                "marker_initial": {"timestamp_iso": timestamps[0]},
+                "marker_final": {"timestamp_iso": timestamps[-1]},
+            },
+        )
+
+    assert response.status_code == 200, response.text
+    assert response.json()["P_ini_Pa"] == 3_000_000.0

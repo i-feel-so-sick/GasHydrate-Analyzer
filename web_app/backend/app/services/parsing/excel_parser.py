@@ -1,8 +1,9 @@
 """
-Парсер Excel-файлов в ``ParsedDataset`` с привязкой к профилю установки.
+Парсер Excel/CSV-файлов в ``ParsedDataset`` с привязкой к профилю установки.
 
-Реализация построена на ``pandas.read_excel``; поддерживает:
+Реализация построена на ``pandas``; поддерживает:
 
+* Excel ``.xlsx``/``.xls`` и CSV ``.csv``/``.txt``;
 * различные форматы timestamp (ISO, ``dd.mm.yyyy HH:MM:SS``, pandas Timestamp);
 * запятую как десятичный разделитель;
 * автоматическую сортировку по времени;
@@ -27,6 +28,7 @@ from app.domain.channel import ChannelRole
 from .parser import DataParser
 from .parser import ParsedDataset
 from .parser import ParsedSeries
+from .table_reader import read_tabular_file
 
 logger = logging.getLogger(__name__)
 
@@ -38,11 +40,11 @@ _SECONDS_PER_HOUR = 3600.0
 
 
 class ExcelParseError(Exception):
-    """Ошибка парсинга Excel-файла."""
+    """Ошибка парсинга табличного файла."""
 
 
 class ExcelDataParser(DataParser):
-    """Парсер ``.xlsx``/``.xls`` файлов."""
+    """Парсер табличных ``.xlsx``/``.xls``/``.csv`` файлов."""
 
     def parse(
         self,
@@ -73,9 +75,9 @@ class ExcelDataParser(DataParser):
         role_to_column = self._resolve_role_columns(profile, column_overrides)
 
         try:
-            dataframe = pd.read_excel(file_path)
+            dataframe = read_tabular_file(file_path)
         except pd.errors.EmptyDataError as exc:
-            raise ExcelParseError("Файл Excel пуст") from exc
+            raise ExcelParseError("Файл таблицы пуст") from exc
         except pd.errors.ParserError as exc:
             raise ExcelParseError(f"Ошибка парсинга файла: {exc}") from exc
         except Exception as exc:  # pragma: no cover — защита от неизвестных форматов

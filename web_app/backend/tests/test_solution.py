@@ -40,6 +40,11 @@ class TestSolutionWithElectrolyte:
         expected = 1.0 / (0.03 / 2160.0 + 0.97 / 1000.0)
         assert math.isclose(solution.density_kg_m3, expected, rel_tol=1e-12)
 
+    def test_nacl_3_percent_effective_molar_mass(self) -> None:
+        solution = resolve_solution("nacl", mass_fraction=0.03)
+        expected = 1.0 / (0.03 / 0.05844 + 0.97 / 0.01802)
+        assert math.isclose(solution.molar_mass, expected, rel_tol=1e-12)
+
     def test_licl_10_percent_density(self) -> None:
         solution = resolve_solution("licl", mass_fraction=0.10)
         expected = 1.0 / (0.10 / 2070.0 + 0.90 / 1000.0)

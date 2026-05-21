@@ -9,6 +9,7 @@
 
 from __future__ import annotations
 
+import json
 import logging
 
 from fastapi import APIRouter
@@ -65,18 +66,26 @@ async def analyze_installation(
     if not content:
         raise HTTPException(status_code=400, detail="Файл пустой")
 
+    try:
+        column_overrides = _parse_column_overrides(payload.column_overrides)
+    except ValidationError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
     cache: FileCache = get_file_cache()
     original_name = file.filename or "dataset.xlsx"
     file_token = cache.put(
         content,
         original_name=original_name,
         installation_key=payload.installation,
+        metadata={
+            "time_column": payload.time_column or "",
+            "column_overrides_json": json.dumps(payload.column_overrides, ensure_ascii=False),
+        },
     )
 
     try:
         entry = cache.get(file_token)
         service: InstallationAnalysisService = get_analysis_service()
-        column_overrides = _parse_column_overrides(payload.column_overrides)
 
         result = service.analyze(
             installation_key=payload.installation,

@@ -53,10 +53,9 @@ class ExcelParser:
             if not file_path.exists():
                 raise ExcelParserError(f"Файл не найден: {file_path}")
 
-            # Read Excel file
-            df = pd.read_excel(file_path)
+            df = ExcelParser._read_tabular_file(file_path)
 
-            logger.info(f"Loaded Excel file with {len(df)} rows")
+            logger.info("Loaded tabular file %s with %d rows", file_path.name, len(df))
 
             time_column = normalize_time_column(time_column)
             data_columns = normalize_data_columns(data_columns)
@@ -173,10 +172,10 @@ class ExcelParser:
             if not file_path.exists():
                 return False, "Файл не существует"
 
-            if file_path.suffix not in [".xlsx", ".xls"]:
+            if file_path.suffix.lower() not in [".xlsx", ".xls", ".xlsm", ".csv", ".txt"]:
                 return False, "Неподдерживаемый формат файла"
 
-            df = pd.read_excel(file_path, nrows=1)
+            df = ExcelParser._read_tabular_file(file_path, nrows=1)
             time_column = normalize_time_column(time_column)
             data_columns = normalize_data_columns(data_columns)
             if not data_columns:
@@ -196,6 +195,29 @@ class ExcelParser:
 
         except Exception as e:
             return False, f"Ошибка валидации: {str(e)}"
+
+    @staticmethod
+    def _read_tabular_file(file_path: Path, nrows: int | None = None) -> pd.DataFrame:
+        """Read Excel or CSV data exported from lab equipment."""
+        suffix = file_path.suffix.lower()
+        if suffix in {".xlsx", ".xls", ".xlsm"}:
+            return pd.read_excel(file_path, nrows=nrows)
+        if suffix in {".csv", ".txt"}:
+            last_error: Exception | None = None
+            for encoding in ("utf-8-sig", "utf-8", "cp1251"):
+                try:
+                    return pd.read_csv(
+                        file_path,
+                        sep=None,
+                        engine="python",
+                        encoding=encoding,
+                        nrows=nrows,
+                    )
+                except UnicodeDecodeError as exc:
+                    last_error = exc
+            if last_error is not None:
+                raise last_error
+        raise ExcelParserError(f"Неподдерживаемый формат файла: {suffix}")
 
     @staticmethod
     def _parse_timestamps(time_series: pd.Series) -> list[datetime]:

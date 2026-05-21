@@ -8,8 +8,10 @@
 раствора в нём ($K_s$).
 
 Функция :func:`compute_transition` — чистая и без сайд-эффектов, целиком
-тестируется юнит-тестами. Все формулы и нумерация шагов соответствуют
-разделу §7 ТЗ.
+тестируется юнит-тестами. Расчёт массы газа выполнен через прямой баланс
+идеального газа между начальной и конечной точками; это та же физическая
+модель, но без деления на ``ΔT``, которое делает расчёт неустойчивым и
+меняет знак при нормальном падении давления.
 """
 
 from __future__ import annotations
@@ -132,9 +134,10 @@ def compute_transition(inputs: TransitionInputs) -> TransitionResult:
 
     Raises:
         ValidationError: Если нарушены физические ограничения:
-            массы неположительны, объём реактора неположителен, $\\Delta T$
-            неположителен (раствор не охлаждался), $V_g \\le 0$ (раствор
-            заполнил реактор целиком), или стехиометрическое число $N \\le 0$.
+            массы неположительны, объём реактора неположителен,
+            абсолютная температура/давление неположительны, $V_g \\le 0$
+            (раствор заполнил реактор целиком), или стехиометрическое число
+            $N \\le 0$.
     """
     _validate(inputs)
 
@@ -152,9 +155,14 @@ def compute_transition(inputs: TransitionInputs) -> TransitionResult:
     delta_P_Pa = P_fin_Pa - P_ini_Pa
     delta_T_K = T_ini_K - T_fin_K
 
-    if delta_T_K <= 0:
+    if P_ini_Pa <= 0 or P_fin_Pa <= 0:
         raise ValidationError(
-            "Разность температур ΔT должна быть положительной "
+            "Давление в обеих точках должно быть положительным "
+            f"(P_ini={inputs.P_ini_kPa}, P_fin={inputs.P_fin_kPa})"
+        )
+    if T_ini_K <= 0 or T_fin_K <= 0:
+        raise ValidationError(
+            "Температура в Кельвинах должна быть положительной "
             f"(T_ini={inputs.T_ini_C}°C, T_fin={inputs.T_fin_C}°C)"
         )
 
@@ -173,9 +181,11 @@ def compute_transition(inputs: TransitionInputs) -> TransitionResult:
         )
 
     # §7.12: масса газа, перешедшего в гидрат.
-    numerator = delta_P_Pa * T_ini_K - P_ini_Pa * delta_T_K
-    denominator = GAS_CONSTANT_R * T_ini_K * delta_T_K
-    delta_m_kg = V_g_m3 * mu_gas * numerator / denominator
+    #
+    # Физически это разность массы газа в свободной газовой фазе:
+    # Δm = μ * V_g/R * (P_ini/T_ini - P_fin/T_fin).
+    # При нормальном гидратообразовании n_fin < n_ini, поэтому Δm > 0.
+    delta_m_kg = V_g_m3 * mu_gas / GAS_CONSTANT_R * (P_ini_Pa / T_ini_K - P_fin_Pa / T_fin_K)
 
     # §7.13: доля газа, перешедшего в гидрат.
     K_g_percent = delta_m_kg * 100.0 / M_g_kg
@@ -195,6 +205,11 @@ def compute_transition(inputs: TransitionInputs) -> TransitionResult:
         warnings.append(
             "ΔP ≥ 0: давление не упало — проверьте, что выбрана точка конца "
             "процесса после стабилизации гидратообразования."
+        )
+    if delta_T_K <= 0:
+        warnings.append(
+            "ΔT ≤ 0: конечная температура не ниже начальной. Расчёт выполнен "
+            "по балансу P/T, но проверьте порядок и смысл выбранных точек."
         )
     if delta_m_kg <= 0:
         warnings.append(

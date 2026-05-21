@@ -229,6 +229,10 @@ export default function App() {
     useState<ExperimentConfig>(EMPTY_EXPERIMENT);
   const [installationAnalysis, setInstallationAnalysis] =
     useState<InstallationAnalysisResponse | null>(null);
+  const [hydrateTimeColumn, setHydrateTimeColumn] = useState<string | null>(null);
+  const [hydrateColumnOverrides, setHydrateColumnOverrides] = useState<
+    Record<string, string>
+  >({});
   const [markers, setMarkers] = useState<Markers>(EMPTY_MARKERS);
   const [pickingMode, setPickingMode] = useState<PickingMode>(null);
   const [transitionResult, setTransitionResult] =
@@ -308,6 +312,8 @@ export default function App() {
     try {
       const inspected = await inspectFile(file);
       setInspection(inspected);
+      setHydrateTimeColumn(inspected.suggested_time_column ?? null);
+      setHydrateColumnOverrides({});
       setSetup((cur) => {
         if (!cur) return cur;
         return {
@@ -334,7 +340,7 @@ export default function App() {
     e.preventDefault();
     setIsDragover(false);
     const file = e.dataTransfer.files[0];
-    if (file && /\.(xlsx|xls)$/i.test(file.name)) {
+    if (file && /\.(xlsx|xls|csv|txt)$/i.test(file.name)) {
       processFile(file);
     }
   }
@@ -358,6 +364,8 @@ export default function App() {
         const result = await analyzeInstallation(
           selectedFile,
           experiment.installation,
+          hydrateTimeColumn,
+          hydrateColumnOverrides,
         );
         setInstallationAnalysis(result);
         setMarkers(EMPTY_MARKERS);
@@ -386,9 +394,31 @@ export default function App() {
     } finally {
       setIsAnalyzing(false);
     }
-  }, [activeTab, experiment.installation, selectedFile, setup, plotSettings]);
+  }, [
+    activeTab,
+    experiment.installation,
+    hydrateColumnOverrides,
+    hydrateTimeColumn,
+    selectedFile,
+    setup,
+    plotSettings,
+  ]);
 
   // ─── Auto-compute §7 when both markers & required config are ready ──
+
+  // Build a human-readable list of fields still missing for the §7 calculation.
+  // Only populated after an installation analysis exists (user already uploaded & plotted).
+  const missingFields: string[] = installationAnalysis
+    ? [
+        !experiment.gas && "Газ",
+        !experiment.method && "Методика",
+        experiment.reactor_volume_m3 === null && "Объём реактора, м³",
+        experiment.stoichiometric_number === null && "Стехиометрия N",
+        experiment.m_s_g === null && "Масса раствора mₛ, г",
+        experiment.m_g_g === null && "Масса газа mg, г",
+      ].filter(Boolean) as string[]
+    : [];
+
   const isExperimentReady =
     experiment.installation !== null &&
     experiment.gas !== null &&
@@ -457,11 +487,17 @@ export default function App() {
 
   const handleExperimentChange = useCallback(
     (patch: Partial<ExperimentConfig>) => {
+      if (
+        patch.installation !== undefined &&
+        patch.installation !== experiment.installation
+      ) {
+        setHydrateColumnOverrides({});
+      }
       setExperiment((cur) => ({ ...cur, ...patch }));
       setTransitionResult(null);
       setTransitionError("");
     },
-    [],
+    [experiment.installation],
   );
 
   useEffect(() => {
@@ -660,7 +696,12 @@ export default function App() {
                         <ExperimentDropdown
                           reference={reference}
                           config={experiment}
+                          columns={inspection?.columns ?? []}
+                          timeColumn={hydrateTimeColumn}
+                          columnOverrides={hydrateColumnOverrides}
                           onChange={handleExperimentChange}
+                          onTimeColumnChange={setHydrateTimeColumn}
+                          onColumnOverrideChange={setHydrateColumnOverrides}
                         />
                       )}
                     </div>
@@ -822,6 +863,8 @@ export default function App() {
             result={transitionResult}
             isComputing={isComputingTransition}
             error={transitionError}
+            markersSet={!!(markers.ini && markers.fin)}
+            missingFields={missingFields}
           />
         )}
 
@@ -905,7 +948,7 @@ export default function App() {
           <input
             ref={fileInputRef}
             type="file"
-            accept=".xlsx,.xls"
+            accept=".xlsx,.xls,.csv,.txt"
             onChange={(e) => handleFileInput(e.target.files?.[0] ?? null)}
           />
           <span className="upload-zone__title">
@@ -913,11 +956,11 @@ export default function App() {
               ? "Читаю файл…"
               : selectedFile
               ? selectedFile.name
-              : "Перетащите Excel сюда"}
+              : "Перетащите таблицу сюда"}
           </span>
           {!selectedFile && !isInspecting && (
             <span className="upload-zone__hint">
-              или нажмите · <kbd>{modKey} O</kbd>
+              Excel/CSV · <kbd>{modKey} O</kbd>
             </span>
           )}
           {inspection && !isInspecting && (
