@@ -745,7 +745,7 @@ class MainWindow(BaseWindowClass):  # type: ignore[misc]
 
         coefficient = float(getattr(setup, "pressure_coefficient", 1.0) or 1.0)
 
-        target_setting = getattr(settings, "pressure_display_unit", "setup")
+        target_setting = getattr(settings, "pressure_display_unit", "бар")
         target_unit = normalize_pressure_unit(target_setting) if target_setting != "setup" else ""
         if target_setting != "setup" and not target_unit:
             logger.warning("Неизвестная единица отображения давления: %s", target_setting)

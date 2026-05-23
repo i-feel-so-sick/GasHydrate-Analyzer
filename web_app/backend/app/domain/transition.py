@@ -26,11 +26,11 @@ from .solution import Solution
 #: Универсальная газовая постоянная, Дж/(моль·К).
 GAS_CONSTANT_R: Final[float] = 8.314
 
-#: Коэффициент перевода кПа в Па (ТЗ §7.5: ``P_ini * 10000`` для давления в
-#: исторической системе единиц бар·10; в текущем ТЗ кПа → Па: ×1000).
-#: Методика §7.5 задаёт коэффициент ``×10 000`` для давления из бар в Па;
-#: поскольку датчики выгружают данные в кПа, используем ×1000 (1 кПа = 1000 Па).
-KPA_TO_PA: Final[float] = 1000.0
+#: Коэффициент перевода давления из выгрузки датчика в Па.
+#: Лабораторный датчик на 10 МПа экспортирует давление в десятых долях бара:
+#: значение ``194.589`` в таблице означает ``19.4589 бар``. Поэтому
+#: ``P_Pa = P_sensor * 0.1 бар * 100000 Па/бар = P_sensor * 10000``.
+PRESSURE_SENSOR_TO_PA: Final[float] = 10000.0
 
 #: Сдвиг между Цельсием и Кельвином.
 CELSIUS_TO_KELVIN: Final[float] = 273.15
@@ -41,7 +41,8 @@ class TransitionInputs:
     """Входные данные для расчёта массопереноса (§7.1–§7.7).
 
     Все значения — в «пользовательских» единицах: массы в граммах, давление
-    в кПа, температура в °C. Перевод в СИ происходит внутри ``compute_transition``.
+    в единицах выгрузки датчика (0.1 бар), температура в °C. Перевод в СИ
+    происходит внутри ``compute_transition``.
 
     Attributes:
         gas: Газ-гидратообразователь (чистый или смесь).
@@ -51,9 +52,11 @@ class TransitionInputs:
             (ТЗ §7.14).
         m_s_g: Масса залитого раствора, г (ТЗ §7.1).
         m_g_g: Масса закачанного газа, г (ТЗ §7.2).
-        P_ini_kPa: Начальное давление, кПа (в точке §7.4).
+        P_ini_sensor: Начальное давление из таблицы, где 1 ед. = 0.1 бар
+            (в точке §7.4).
         T_ini_C: Начальная температура, °C.
-        P_fin_kPa: Конечное давление, кПа (в точке §7.6).
+        P_fin_sensor: Конечное давление из таблицы, где 1 ед. = 0.1 бар
+            (в точке §7.6).
         T_fin_C: Конечная температура, °C.
     """
 
@@ -63,9 +66,9 @@ class TransitionInputs:
     stoichiometric_number: float
     m_s_g: float
     m_g_g: float
-    P_ini_kPa: float
+    P_ini_sensor: float
     T_ini_C: float
-    P_fin_kPa: float
+    P_fin_sensor: float
     T_fin_C: float
 
 
@@ -146,8 +149,8 @@ def compute_transition(inputs: TransitionInputs) -> TransitionResult:
     M_g_kg = inputs.m_g_g / 1000.0
 
     # §7.5 / §7.7: давление и температура в СИ.
-    P_ini_Pa = inputs.P_ini_kPa * KPA_TO_PA
-    P_fin_Pa = inputs.P_fin_kPa * KPA_TO_PA
+    P_ini_Pa = inputs.P_ini_sensor * PRESSURE_SENSOR_TO_PA
+    P_fin_Pa = inputs.P_fin_sensor * PRESSURE_SENSOR_TO_PA
     T_ini_K = inputs.T_ini_C + CELSIUS_TO_KELVIN
     T_fin_K = inputs.T_fin_C + CELSIUS_TO_KELVIN
 
@@ -158,7 +161,7 @@ def compute_transition(inputs: TransitionInputs) -> TransitionResult:
     if P_ini_Pa <= 0 or P_fin_Pa <= 0:
         raise ValidationError(
             "Давление в обеих точках должно быть положительным "
-            f"(P_ini={inputs.P_ini_kPa}, P_fin={inputs.P_fin_kPa})"
+            f"(P_ini={inputs.P_ini_sensor}, P_fin={inputs.P_fin_sensor})"
         )
     if T_ini_K <= 0 or T_fin_K <= 0:
         raise ValidationError(
@@ -269,7 +272,7 @@ def _validate(inputs: TransitionInputs) -> None:
 __all__ = [
     "CELSIUS_TO_KELVIN",
     "GAS_CONSTANT_R",
-    "KPA_TO_PA",
+    "PRESSURE_SENSOR_TO_PA",
     "TransitionInputs",
     "TransitionResult",
     "compute_transition",

@@ -20,7 +20,7 @@ from app.domain.solution import PureWater
 from app.domain.solution import resolve_solution
 from app.domain.transition import CELSIUS_TO_KELVIN
 from app.domain.transition import GAS_CONSTANT_R
-from app.domain.transition import KPA_TO_PA
+from app.domain.transition import PRESSURE_SENSOR_TO_PA
 from app.domain.transition import TransitionInputs
 from app.domain.transition import compute_transition
 
@@ -34,9 +34,9 @@ def _baseline_inputs(**overrides: Any) -> TransitionInputs:
         stoichiometric_number=6.0,
         m_s_g=100.0,
         m_g_g=10.0,
-        P_ini_kPa=3000.0,
+        P_ini_sensor=300.0,
         T_ini_C=20.0,
-        P_fin_kPa=2500.0,
+        P_fin_sensor=250.0,
         T_fin_C=5.0,
     )
     base.update(overrides)
@@ -137,15 +137,15 @@ class TestWarnings:
     """Мягкие предупреждения: не блокируют расчёт, но помогают диагностике."""
 
     def test_positive_delta_p_triggers_warning(self) -> None:
-        result = compute_transition(_baseline_inputs(P_ini_kPa=2500.0, P_fin_kPa=3000.0))
+        result = compute_transition(_baseline_inputs(P_ini_sensor=250.0, P_fin_sensor=300.0))
         assert any("ΔP" in warning for warning in result.warnings)
 
 
 class TestUnitsSanity:
     """Проверка, что используемые константы стабильны."""
 
-    def test_kpa_to_pa_is_1000(self) -> None:
-        assert KPA_TO_PA == 1000.0
+    def test_pressure_sensor_to_pa_is_10000(self) -> None:
+        assert PRESSURE_SENSOR_TO_PA == 10000.0
 
     def test_celsius_to_kelvin_offset(self) -> None:
         assert CELSIUS_TO_KELVIN == pytest.approx(273.15)

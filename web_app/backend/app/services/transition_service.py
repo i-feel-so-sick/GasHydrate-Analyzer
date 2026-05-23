@@ -50,7 +50,7 @@ class _MarkerValues:
     """Значения давления и температуры, найденные в точке маркера."""
 
     index: int
-    pressure_kpa: float
+    pressure_sensor: float
     temperature_c: float
 
 
@@ -122,9 +122,9 @@ class TransitionService:
             stoichiometric_number=stoichiometric_number,
             m_s_g=m_s_g,
             m_g_g=m_g_g,
-            P_ini_kPa=initial.pressure_kpa,
+            P_ini_sensor=initial.pressure_sensor,
             T_ini_C=initial.temperature_c,
-            P_fin_kPa=final.pressure_kpa,
+            P_fin_sensor=final.pressure_sensor,
             T_fin_C=final.temperature_c,
         )
 
@@ -199,7 +199,8 @@ def _resolve_marker(dataset: ParsedDataset, marker: MarkerPointPayload) -> _Mark
         marker: Маркер с ``timestamp_iso`` (обязательно).
 
     Returns:
-        Значения в кПа и °C из соответствующей строки.
+        Значения давления в единицах датчика (0.1 бар) и температуры в °C
+        из соответствующей строки.
 
     Raises:
         ValidationError: Если в датасете нет нужной серии или timestamp не
@@ -221,7 +222,7 @@ def _resolve_marker(dataset: ParsedDataset, marker: MarkerPointPayload) -> _Mark
 
     return _MarkerValues(
         index=index,
-        pressure_kpa=float(pressure_series.values[index]),
+        pressure_sensor=float(pressure_series.values[index]),
         temperature_c=float(temperature_series.values[index]),
     )
 

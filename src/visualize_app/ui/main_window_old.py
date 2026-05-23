@@ -636,7 +636,7 @@ class MainWindow(ctk.CTk):
                 self.current_data,
                 y_columns=["Давление"],
                 title="Изменение давления во времени",
-                ylabel="Давление, кПа",
+                ylabel="Давление, 0.1 бар",
                 figsize=(12, 7),
             )
 
@@ -1139,7 +1139,7 @@ class MainWindow(ctk.CTk):
 Записей:    {self.current_data.size:,}
 Время:      {duration:.1f} ч
 
-Давление (кПа)
+Давление (0.1 бар)
 ─────────────────────
 Мин:    {p_min:>8.1f}
 Макс:   {p_max:>8.1f}
@@ -1582,7 +1582,7 @@ class MainWindow(ctk.CTk):
         )
         pressure_label.pack(anchor="w", padx=24, pady=(0, 6))
 
-        pressure_units = ["кПа", "МПа", "бар", "атм"]
+        pressure_units = ["0.1 бар", "кПа", "МПа", "бар", "атм"]
         pressure_combo = ctk.CTkComboBox(
             form_frame,
             values=pressure_units,

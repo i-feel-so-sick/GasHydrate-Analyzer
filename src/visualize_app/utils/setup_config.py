@@ -22,7 +22,7 @@ logger = logging.getLogger(__name__)
 # Default parsing configuration
 DEFAULT_TIME_COLUMN = "Время"
 DEFAULT_DATA_COLUMNS = [
-    {"column": "Давление", "unit": "кПа", "required": True},
+    {"column": "Давление", "unit": "0.1 бар", "required": True},
     {"column": "ТемператураГаза", "unit": "°C", "required": True},
     {"column": "ТемператураЖидкости", "unit": "°C", "required": True},
     {"column": "ТемператураВКоробе", "unit": "°C", "required": True},
@@ -116,7 +116,7 @@ class SetupConfig:
     id: str = field(default_factory=lambda: str(uuid.uuid4())[:8])
     name: str = ""
     description: str = ""
-    pressure_unit: str = "кПа"  # кПа, МПа, бар, атм
+    pressure_unit: str = "0.1 бар"  # 0.1 бар, кПа, МПа, бар, атм
     pressure_coefficient: float = (
         1.0  # Коэффициент масштабирования давления (умножается на сырые значения)
     )
@@ -338,7 +338,7 @@ class SetupConfigManager:
         self,
         name: str,
         description: str = "",
-        pressure_unit: str = "кПа",
+        pressure_unit: str = "0.1 бар",
         vessel_volume: float = 0.0,
         water_volume: float = 0.0,
         time_column: Optional[str] = None,

@@ -182,7 +182,7 @@ def test_transition_uses_file_values_not_payload(autoclave_xlsx: Path) -> None:
 
     assert response.status_code == 200, response.text
     data = response.json()
-    # P_ini_Pa = 3000 кПа * 1000 = 3 000 000 Па (взято из файла, а не из payload)
+    # P_ini_Pa = 300 ед. датчика * 10000 = 3 000 000 Па (взято из файла, а не из payload)
     assert data["P_ini_Pa"] == 3_000_000.0
     # T_ini_K = 20 °C + 273.15 = 293.15 К
     assert data["T_ini_K"] == 293.15
@@ -193,7 +193,7 @@ def test_transition_reuses_column_overrides_from_analyze(autoclave_xlsx: Path) -
     import pandas as pd
 
     dataframe = pd.read_excel(autoclave_xlsx)
-    dataframe = dataframe.rename(columns={"Давление": "P, кПа"})
+    dataframe = dataframe.rename(columns={"Давление": "P, 0.1 бар"})
     patched = autoclave_xlsx.with_name("autoclave_pressure_override.xlsx")
     dataframe.to_excel(patched, index=False)
 
@@ -203,7 +203,7 @@ def test_transition_reuses_column_overrides_from_analyze(autoclave_xlsx: Path) -
             patched,
             {
                 "installation": "autoclave",
-                "column_overrides": {"pressure": "P, кПа"},
+                "column_overrides": {"pressure": "P, 0.1 бар"},
             },
         )
         timestamps = analyze["timestamps_iso"]

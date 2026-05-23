@@ -206,7 +206,7 @@ def _suggest_time_column(columns: List[str]) -> str | None:
 def _suggest_unit(column: str) -> str:
     lower = column.lower()
     if "давлен" in lower or "pressure" in lower:
-        return "кПа"
+        return "0.1 бар"
     if "темпера" in lower or "temp" in lower:
         return "°C"
     return ""

@@ -53,7 +53,7 @@ class SetupPayload(BaseModel):
     """
 
     name: str = "Web setup"
-    pressure_unit: str = "кПа"
+    pressure_unit: str = "0.1 бар"
     pressure_coefficient: float = 1.0
     vessel_volume_ml: float = 150.0
     water_volume_ml: float = 100.0
@@ -72,5 +72,5 @@ class PlotSettingsPayload(BaseModel):
     marker_style: str = "o"
     show_grid: bool = True
     grid_alpha: float = 0.25
-    pressure_display_unit: str = "setup"
+    pressure_display_unit: str = "бар"
     signal_downsample_factor: int = 1

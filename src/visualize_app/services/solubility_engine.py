@@ -163,6 +163,8 @@ def detect_injection_events(
 def _to_bar(values: np.ndarray, unit: str) -> np.ndarray:
     """Конвертация массива давления в бары."""
     unit = unit.strip().lower()
+    if unit in ("0.1 бар", "0,1 бар", "bar*10", "bar×10", "бар*10", "бар×10"):
+        return values / 10.0
     if unit in ("бар", "bar"):
         return values
     if unit in ("кпа", "kpa", ""):
@@ -177,8 +179,8 @@ def _to_bar(values: np.ndarray, unit: str) -> np.ndarray:
         return values * 0.0689476
     if unit in ("мм рт. ст.", "mmhg"):
         return values / 750.062
-    logger.warning("Неизвестная единица давления '%s', принимаю кПа", unit)
-    return values / 100.0
+    logger.warning("Неизвестная единица давления '%s', принимаю 0.1 бар", unit)
+    return values / 10.0
 
 
 # ---------------------------------------------------------------------------
@@ -228,7 +230,7 @@ def analyze_solubility(
     temperature_c = np.asarray(data.series[liquid_col], dtype=float)
 
     # Конвертация давления в бары
-    pressure_unit = data.units.get(pressure_col, "кПа")
+    pressure_unit = data.units.get(pressure_col, "0.1 бар")
     pressure_bar = _to_bar(raw_pressure, pressure_unit)
 
     # Фильтрация аномальных точек (P ≤ 0 — выбросы/артефакты датчика)

@@ -14,6 +14,7 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
+import pytest
 from app.main import app
 from fastapi.testclient import TestClient
 
@@ -49,6 +50,13 @@ def test_analyze_autoclave_returns_three_role_charts(autoclave_xlsx: Path) -> No
 
     roles = {chart["role"] for chart in data["charts"]}
     assert roles == {"pressure", "gas_temperature", "liquid_temperature"}
+
+    pressure_chart = next(chart for chart in data["charts"] if chart["role"] == "pressure")
+    pressure_trace = pressure_chart["traces"][0]
+    assert pressure_chart["layout"]["yaxis"]["title"] == "Давление (бар)"
+    assert pressure_trace["y"][0] == pytest.approx(30.0)
+    assert pressure_trace["y"][-1] == pytest.approx(25.0)
+    assert "бар" in pressure_trace["hovertemplate"]
 
 
 def test_analyze_returns_reusable_file_token(autoclave_xlsx: Path) -> None:
@@ -88,7 +96,7 @@ def test_analyze_supports_column_overrides(autoclave_xlsx: Path) -> None:
     import pandas as pd
 
     dataframe = pd.read_excel(autoclave_xlsx)
-    dataframe = dataframe.rename(columns={"Давление": "P, кПа"})
+    dataframe = dataframe.rename(columns={"Давление": "P, 0.1 бар"})
     patched = autoclave_xlsx.with_name("autoclave_patched.xlsx")
     dataframe.to_excel(patched, index=False)
 
@@ -98,7 +106,7 @@ def test_analyze_supports_column_overrides(autoclave_xlsx: Path) -> None:
             patched,
             {
                 "installation": "autoclave",
-                "column_overrides": {"pressure": "P, кПа"},
+                "column_overrides": {"pressure": "P, 0.1 бар"},
             },
         )
     assert response.status_code == 200, response.text

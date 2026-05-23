@@ -460,7 +460,7 @@ class SetupConfigDialog(ctk.CTkToplevel):
     def _resolve_pressure_unit_from_schema(self) -> str:
         """
         Resolve pressure unit from parsing schema.
-        Fallback order: pressure column unit -> existing setup value -> default кПа.
+        Fallback order: pressure column unit -> existing setup value -> default 0.1 бар.
         """
         # 1) Preferred: explicit pressure column by name
         for item in self.data_columns:
@@ -485,7 +485,7 @@ class SetupConfigDialog(ctk.CTkToplevel):
             if existing:
                 return existing
 
-        return "кПа"
+        return "0.1 бар"
 
     def _delete_config(self):
         """Delete current configuration."""

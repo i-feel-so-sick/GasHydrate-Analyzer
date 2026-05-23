@@ -73,7 +73,7 @@ class PlotSettings:
     export_dpi: int = 300
 
     # Units settings
-    pressure_display_unit: str = "setup"  # setup, кПа, МПа, бар, атм
+    pressure_display_unit: str = "бар"  # setup, 0.1 бар, кПа, МПа, бар, атм
 
     # Available marker styles with labels
     MARKER_STYLES: Dict[str, str] = field(
@@ -120,7 +120,7 @@ class PlotSettings:
             grid_alpha=data.get("grid_alpha", 0.3),
             figure_size=data.get("figure_size", (12, 6)),
             export_dpi=data.get("export_dpi", 300),
-            pressure_display_unit=data.get("pressure_display_unit", "setup"),
+            pressure_display_unit=data.get("pressure_display_unit", "бар"),
         )
 
 

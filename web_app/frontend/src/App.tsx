@@ -57,6 +57,7 @@ const PREVIEW_STATE_KEY = "thermoviz:preview";
 
 const pressureDisplayOptions = [
   { value: "setup", label: "Как в установке" },
+  { value: "0.1 бар", label: "0.1 бар" },
   { value: "кПа", label: "кПа" },
   { value: "МПа", label: "МПа" },
   { value: "бар", label: "бар" },
@@ -1082,7 +1083,7 @@ export default function App() {
             <label>Единица давления в файле</label>
             <input
               className="input"
-              value={setup?.pressure_unit ?? "кПа"}
+              value={setup?.pressure_unit ?? "0.1 бар"}
               onChange={(e) => setup && setSetup({ ...setup, pressure_unit: e.target.value })}
             />
           </div>
@@ -1116,7 +1117,7 @@ export default function App() {
             <label>Единица давления на графике</label>
             <select
               className="input"
-              value={plotSettings?.pressure_display_unit ?? "setup"}
+              value={plotSettings?.pressure_display_unit ?? "бар"}
               onChange={(e) =>
                 plotSettings &&
                 setPlotSettings({ ...plotSettings, pressure_display_unit: e.target.value })

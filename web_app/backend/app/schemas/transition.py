@@ -27,7 +27,10 @@ class MarkerPointPayload(BaseModel):
 
     Attributes:
         timestamp_iso: ISO-timestamp точки.
-        pressure_kpa: Давление в кПа на момент точки (для сверки).
+        pressure_kpa: Legacy-поле для давления на момент точки. В текущем
+            расчёте сервер не доверяет этому значению и берёт давление из
+            исходного файла по ``timestamp_iso``. Значение файла трактуется
+            как единицы датчика 0.1 бар.
         temperature_c: Температура в °C на момент точки (для сверки).
     """
 

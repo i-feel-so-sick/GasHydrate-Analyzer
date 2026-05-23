@@ -81,7 +81,7 @@ class Autoclave(Installation):
                 Channel(
                     role=ChannelRole.PRESSURE,
                     default_column="Давление",
-                    default_unit="кПа",
+                    default_unit="0.1 бар",
                 ),
                 Channel(
                     role=ChannelRole.GAS_TEMPERATURE,
@@ -120,7 +120,7 @@ class OpticalCell(Installation):
             Channel(
                 role=ChannelRole.PRESSURE,
                 default_column="Давление",
-                default_unit="кПа",
+                default_unit="0.1 бар",
             )
         ]
         for i, role in enumerate(roles, start=1):
@@ -168,7 +168,7 @@ class SmallSetup(Installation):
                 Channel(
                     role=ChannelRole.PRESSURE,
                     default_column="Давление",
-                    default_unit="кПа",
+                    default_unit="0.1 бар",
                 ),
                 Channel(
                     role=ChannelRole.GAS_TEMPERATURE,
@@ -213,7 +213,7 @@ class Barrel(Installation):
                 Channel(
                     role=ChannelRole.PRESSURE,
                     default_column="Давление",
-                    default_unit="кПа",
+                    default_unit="0.1 бар",
                 ),
                 Channel(
                     role=ChannelRole.GAS_TEMPERATURE,

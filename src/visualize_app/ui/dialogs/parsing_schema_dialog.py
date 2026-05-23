@@ -27,7 +27,7 @@ class ParsingSchemaDialog(ctk.CTkToplevel):
 
     UNIT_PRESETS: Dict[str, List[str]] = {
         UNIT_CATEGORY_TEMPERATURE: ["°C", "K", "°F"],
-        UNIT_CATEGORY_PRESSURE: ["кПа", "МПа", "бар", "атм", "Па", "psi", "мм рт. ст."],
+        UNIT_CATEGORY_PRESSURE: ["0.1 бар", "кПа", "МПа", "бар", "атм", "Па", "psi", "мм рт. ст."],
     }
 
     TEMPERATURE_UNIT_ALIASES: Dict[str, str] = {

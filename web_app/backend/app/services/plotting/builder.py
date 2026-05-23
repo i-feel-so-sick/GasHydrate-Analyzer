@@ -26,6 +26,8 @@ from app.domain.errors import NotFoundError
 from app.domain.installation import InstallationKey
 from app.schemas.common import ChartSpec
 from app.services.parsing.parser import ParsedDataset
+from visualize_app.utils.pressure_units import convert_pressure_series
+from visualize_app.utils.pressure_units import normalize_pressure_unit
 
 #: Цветовая палитра для графиков. Цвет выбирается циклически по индексу роли.
 PALETTE: Final[tuple[str, ...]] = (
@@ -47,6 +49,8 @@ _DARK_AXIS = {
     "zeroline": False,
     "color": "#d6e4ff",
 }
+
+_PRESSURE_DISPLAY_UNIT: Final[str] = "бар"
 
 
 @dataclass(frozen=True)
@@ -149,7 +153,8 @@ def _make_timeseries_spec(
     Returns:
         Экземпляр :class:`ChartSpec`.
     """
-    y_label = f"{series_label} ({unit})" if unit else series_label
+    display_values, display_unit = _display_series(role, series_values, unit)
+    y_label = f"{series_label} ({display_unit})" if display_unit else series_label
     return ChartSpec(
         id=f"{role.value}",
         title=title,
@@ -161,13 +166,13 @@ def _make_timeseries_spec(
                 "mode": "lines",
                 "name": series_label,
                 "x": hours,
-                "y": series_values,
+                "y": display_values,
                 "customdata": timestamps_iso,
                 "line": {"width": 2, "color": color},
                 "hovertemplate": (
                     f"<b>{series_label}</b><br>"
                     "Час: %{x:.4f}<br>"
-                    f"Значение: %{{y:.5g}}{(' ' + unit) if unit else ''}<br>"
+                    f"Значение: %{{y:.5g}}{(' ' + display_unit) if display_unit else ''}<br>"
                     "Время: %{customdata}<extra></extra>"
                 ),
             }
@@ -189,6 +194,30 @@ def _make_timeseries_spec(
             "shapes": [],
         },
     )
+
+
+def _display_series(
+    role: ChannelRole,
+    values: list[float],
+    unit: str,
+) -> tuple[list[float], str]:
+    """Подготовить значения для отображения, не меняя исходные данные расчёта.
+
+    Давление в лабораторных файлах хранится как ``0.1 бар``. Для пользователя
+    на графике это неудобно: значение 194.589 должно отображаться как
+    19.4589 бар. Расчёт §7 всё равно заново читает исходный файл по timestamp,
+    поэтому здесь безопасно конвертировать только визуальный ряд Plotly.
+    """
+    if role is not ChannelRole.PRESSURE:
+        return values, unit
+
+    source_unit = normalize_pressure_unit(unit)
+    if not source_unit:
+        return values, unit
+
+    return convert_pressure_series(
+        values, source_unit, _PRESSURE_DISPLAY_UNIT
+    ), _PRESSURE_DISPLAY_UNIT
 
 
 # ---------------------------------------------------------------------------
