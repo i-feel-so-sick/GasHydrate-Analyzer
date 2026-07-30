@@ -31,12 +31,11 @@ from app.domain.channel import ChannelProfile
 from app.domain.channel import ChannelRole
 from app.domain.pressure_units import convert_pressure_series
 from app.domain.pressure_units import normalize_pressure_unit
-
-from .parser import DataParser
-from .parser import ParsedDataset
-from .parser import ParsedSeries
-from .table_reader import read_tabular_file
-from .table_reader import read_tabular_header
+from app.services.parsing.parser import DataParser
+from app.services.parsing.parser import ParsedDataset
+from app.services.parsing.parser import ParsedSeries
+from app.services.parsing.table_reader import read_tabular_file
+from app.services.parsing.table_reader import read_tabular_header
 
 logger = logging.getLogger(__name__)
 

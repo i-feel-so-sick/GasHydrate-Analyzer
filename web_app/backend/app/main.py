@@ -18,36 +18,36 @@ from fastapi import HTTPException
 from fastapi import UploadFile
 from fastapi.middleware.cors import CORSMiddleware
 
-from .api.analyze import router as installations_router
-from .api.reference import router as reference_router
-from .api.transition import router as transition_router
-from .domain.legacy_data import DEFAULT_TIME_COLUMN
-from .domain.legacy_data import get_default_data_columns
-from .domain.legacy_data import normalize_data_columns
-from .domain.legacy_data import normalize_time_column
-from .infrastructure.uploads import UploadTooLargeError
-from .infrastructure.uploads import UploadValidationError
-from .infrastructure.uploads import safe_display_filename
-from .infrastructure.uploads import validated_upload_suffix
-from .infrastructure.uploads import write_upload_to_temp
-from .plot_builders import build_data_charts
-from .plot_builders import build_setup
-from .plot_builders import build_solubility_charts
-from .plot_builders import convert_pressure_for_display
-from .plot_builders import limit_data_points
-from .plot_builders import preview_rows
-from .plot_builders import result_summary
-from .schemas import AnalysisResponse
-from .schemas import DataColumnSchema
-from .schemas import FileInspectionResponse
-from .schemas import PlotSettingsPayload
-from .schemas import SetupPayload
-from .services.parsing.legacy_parser import ExcelParser
-from .services.parsing.legacy_parser import ExcelParserError
-from .services.parsing.table_reader import CSV_SUFFIXES
-from .services.parsing.table_reader import EXCEL_SUFFIXES
-from .services.parsing.table_reader import read_tabular_file
-from .services.solubility_engine import analyze_solubility
+from app.api.analyze import router as installations_router
+from app.api.reference import router as reference_router
+from app.api.transition import router as transition_router
+from app.domain.legacy_data import DEFAULT_TIME_COLUMN
+from app.domain.legacy_data import get_default_data_columns
+from app.domain.legacy_data import normalize_data_columns
+from app.domain.legacy_data import normalize_time_column
+from app.infrastructure.uploads import UploadTooLargeError
+from app.infrastructure.uploads import UploadValidationError
+from app.infrastructure.uploads import safe_display_filename
+from app.infrastructure.uploads import validated_upload_suffix
+from app.infrastructure.uploads import write_upload_to_temp
+from app.plot_builders import build_data_charts
+from app.plot_builders import build_setup
+from app.plot_builders import build_solubility_charts
+from app.plot_builders import convert_pressure_for_display
+from app.plot_builders import limit_data_points
+from app.plot_builders import preview_rows
+from app.plot_builders import result_summary
+from app.schemas import AnalysisResponse
+from app.schemas import DataColumnSchema
+from app.schemas import FileInspectionResponse
+from app.schemas import PlotSettingsPayload
+from app.schemas import SetupPayload
+from app.services.parsing.legacy_parser import ExcelParser
+from app.services.parsing.legacy_parser import ExcelParserError
+from app.services.parsing.table_reader import CSV_SUFFIXES
+from app.services.parsing.table_reader import EXCEL_SUFFIXES
+from app.services.parsing.table_reader import read_tabular_file
+from app.services.solubility_engine import analyze_solubility
 
 logger = logging.getLogger(__name__)
 

@@ -2,14 +2,14 @@ from __future__ import annotations
 
 from typing import Any
 
-from .domain.legacy_data import ExperimentalData
-from .domain.legacy_data import LegacySetup
-from .domain.pressure_units import convert_pressure_series
-from .domain.pressure_units import normalize_pressure_unit
-from .schemas import ChartSpec
-from .schemas import PlotSettingsPayload
-from .schemas.common import looks_like_pressure_column
-from .services.solubility_engine import SolubilityResult
+from app.domain.legacy_data import ExperimentalData
+from app.domain.legacy_data import LegacySetup
+from app.domain.pressure_units import convert_pressure_series
+from app.domain.pressure_units import normalize_pressure_unit
+from app.schemas import ChartSpec
+from app.schemas import PlotSettingsPayload
+from app.schemas.common import looks_like_pressure_column
+from app.services.solubility_engine import SolubilityResult
 
 PlotlyDict = dict[str, Any]
 

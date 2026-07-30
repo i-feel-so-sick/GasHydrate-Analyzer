@@ -11,10 +11,9 @@ from pydantic import field_validator
 from pydantic import model_validator
 
 from app.domain.pressure_units import normalize_pressure_unit
-
-from .common import DataColumnSchema
-from .common import NonEmptyString
-from .common import reject_boolean_number
+from app.schemas.common import DataColumnSchema
+from app.schemas.common import NonEmptyString
+from app.schemas.common import reject_boolean_number
 
 MAX_DATA_COLUMNS = 256
 

@@ -20,9 +20,9 @@ import math
 from dataclasses import dataclass
 from typing import Final
 
-from .errors import ValidationError
-from .gas import Gas
-from .solution import Solution
+from app.domain.errors import ValidationError
+from app.domain.gas import Gas
+from app.domain.solution import Solution
 
 #: Универсальная газовая постоянная, Дж/(моль·К).
 GAS_CONSTANT_R: Final[float] = 8.314

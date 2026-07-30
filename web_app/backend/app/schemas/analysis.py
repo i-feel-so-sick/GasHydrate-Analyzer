@@ -8,11 +8,11 @@ from typing import Optional
 from pydantic import BaseModel
 from pydantic import Field
 
-from .common import ChartSpec
-from .common import DataColumnSchema
-from .common import NonEmptyString
-from .setup import PlotSettingsPayload
-from .setup import SetupPayload
+from app.schemas.common import ChartSpec
+from app.schemas.common import DataColumnSchema
+from app.schemas.common import NonEmptyString
+from app.schemas.setup import PlotSettingsPayload
+from app.schemas.setup import SetupPayload
 
 
 class FileInspectionResponse(BaseModel):

@@ -16,8 +16,8 @@ from dataclasses import dataclass
 from enum import Enum
 from typing import Any
 
-from .errors import NotFoundError
-from .errors import ValidationError
+from app.domain.errors import NotFoundError
+from app.domain.errors import ValidationError
 
 
 class HydrateStructure(str, Enum):

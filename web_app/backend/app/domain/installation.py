@@ -19,13 +19,13 @@ from abc import abstractmethod
 from enum import Enum
 from typing import ClassVar
 
-from .channel import Channel
-from .channel import ChannelProfile
-from .channel import ChannelRole
-from .errors import NotFoundError
-from .method import METHOD_REGISTRY
-from .method import ExperimentMethod
-from .method import MethodKey
+from app.domain.channel import Channel
+from app.domain.channel import ChannelProfile
+from app.domain.channel import ChannelRole
+from app.domain.errors import NotFoundError
+from app.domain.method import METHOD_REGISTRY
+from app.domain.method import ExperimentMethod
+from app.domain.method import MethodKey
 
 
 class InstallationKey(str, Enum):

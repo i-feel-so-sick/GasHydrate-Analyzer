@@ -24,8 +24,8 @@ from typing import Any
 from typing import ClassVar
 from typing import Final
 
-from .errors import NotFoundError
-from .errors import ValidationError
+from app.domain.errors import NotFoundError
+from app.domain.errors import ValidationError
 
 #: Плотность чистой воды при нормальных условиях, кг/м³.
 WATER_DENSITY: Final[float] = 1000.0

@@ -16,26 +16,26 @@ Pydantic-схемы HTTP API.
 * :mod:`app.schemas.transition` — расчёт массопереноса §7.
 """
 
-from .analysis import AnalysisResponse
-from .analysis import FileInspectionResponse
-from .analysis import InstallationAnalysisRequest
-from .analysis import InstallationAnalysisResponse
-from .common import ChartSpec
-from .common import DataColumnSchema
-from .reference import ChannelSpec
-from .reference import ElectrolyteInfo
-from .reference import GasComponentInfo
-from .reference import GasInfo
-from .reference import InstallationInfo
-from .reference import MethodInfo
-from .reference import PromoterInfo
-from .reference import ReferenceResponse
-from .setup import ExperimentConfigPayload
-from .setup import PlotSettingsPayload
-from .setup import SetupPayload
-from .transition import MarkerPointPayload
-from .transition import TransitionRequest
-from .transition import TransitionResult
+from app.schemas.analysis import AnalysisResponse
+from app.schemas.analysis import FileInspectionResponse
+from app.schemas.analysis import InstallationAnalysisRequest
+from app.schemas.analysis import InstallationAnalysisResponse
+from app.schemas.common import ChartSpec
+from app.schemas.common import DataColumnSchema
+from app.schemas.reference import ChannelSpec
+from app.schemas.reference import ElectrolyteInfo
+from app.schemas.reference import GasComponentInfo
+from app.schemas.reference import GasInfo
+from app.schemas.reference import InstallationInfo
+from app.schemas.reference import MethodInfo
+from app.schemas.reference import PromoterInfo
+from app.schemas.reference import ReferenceResponse
+from app.schemas.setup import ExperimentConfigPayload
+from app.schemas.setup import PlotSettingsPayload
+from app.schemas.setup import SetupPayload
+from app.schemas.transition import MarkerPointPayload
+from app.schemas.transition import TransitionRequest
+from app.schemas.transition import TransitionResult
 
 __all__ = [
     "AnalysisResponse",

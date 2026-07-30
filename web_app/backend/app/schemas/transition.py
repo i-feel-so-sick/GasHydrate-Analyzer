@@ -17,9 +17,9 @@ from pydantic import BaseModel
 from pydantic import BeforeValidator
 from pydantic import Field
 
-from .common import NonEmptyString
-from .common import reject_boolean_number
-from .setup import ExperimentConfigPayload
+from app.schemas.common import NonEmptyString
+from app.schemas.common import reject_boolean_number
+from app.schemas.setup import ExperimentConfigPayload
 
 FiniteFloat = Annotated[
     float,
