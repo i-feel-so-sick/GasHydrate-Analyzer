@@ -2,18 +2,17 @@ FROM python:3.10-slim
 
 ENV PYTHONDONTWRITEBYTECODE=1
 ENV PYTHONUNBUFFERED=1
-ENV PYTHONPATH=/app/src:/app/web_app/backend
+ENV PYTHONPATH=/app/backend
+ENV PATH=/app/.venv/bin:$PATH
 
 WORKDIR /app
 
-COPY pyproject.toml /app/pyproject.toml
-COPY src /app/src
-COPY web_app/backend/requirements.txt /tmp/backend-requirements.txt
+COPY pyproject.toml uv.lock ./
 
 RUN pip install --no-cache-dir --upgrade pip \
-    && pip install --no-cache-dir . \
-    && pip install --no-cache-dir -r /tmp/backend-requirements.txt
+    && pip install --no-cache-dir uv \
+    && uv sync --frozen --no-dev
 
-COPY web_app/backend /app/web_app/backend
+COPY backend ./backend
 
-CMD ["python", "web_app/backend/run.py"]
+CMD ["python", "backend/run.py"]

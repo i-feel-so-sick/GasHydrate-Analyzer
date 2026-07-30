@@ -12,12 +12,11 @@
 
 ## Установка
 
-Нужны Python 3.10+ и Node.js 18+.
+Для desktop нужны Python 3.10+ и `uv`. Web-приложению дополнительно требуется
+Node.js 20.19+.
 
 ```bash
 uv sync --all-groups
-cd web_app/frontend
-npm ci
 ```
 
 ## Запуск
@@ -28,18 +27,16 @@ Desktop:
 uv run thermoviz
 ```
 
-Web backend из корня репозитория:
+Web-приложение устанавливается и запускается из собственного каталога:
 
 ```bash
-uv run python web_app/backend/run.py
+cd web_app
+uv sync
+npm --prefix frontend ci
 ```
 
-Web frontend во втором терминале:
-
-```bash
-cd web_app/frontend
-npm run dev
-```
+Подробный быстрый старт backend, frontend и Docker приведён в
+[`web_app/README.md`](web_app/README.md).
 
 Штатный backend запускается одним worker: временные токены проанализированных
 файлов пока хранятся в памяти процесса. Для горизонтального масштабирования
@@ -53,10 +50,13 @@ frontend. Подробное описание сценария и формул �
 
 ## Проверка
 
+Desktop:
+
 ```bash
 uv run pytest -q
 uv run ruff check .
 uv run pyright
-cd web_app/frontend
-npm run build
 ```
+
+Команды проверки web-приложения приведены в
+[`web_app/README.md`](web_app/README.md#проверка-перед-публикацией).

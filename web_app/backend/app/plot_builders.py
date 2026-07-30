@@ -2,15 +2,14 @@ from __future__ import annotations
 
 from typing import Any
 
-from visualize_app.models import ExperimentalData
-from visualize_app.services.solubility_engine import SolubilityResult
-from visualize_app.utils.pressure_units import convert_pressure_series
-from visualize_app.utils.pressure_units import normalize_pressure_unit
-from visualize_app.utils.setup_config import SetupConfig
-
+from .domain.legacy_data import ExperimentalData
+from .domain.legacy_data import LegacySetup
+from .domain.pressure_units import convert_pressure_series
+from .domain.pressure_units import normalize_pressure_unit
 from .schemas import ChartSpec
 from .schemas import PlotSettingsPayload
 from .schemas.common import looks_like_pressure_column
+from .services.solubility_engine import SolubilityResult
 
 PlotlyDict = dict[str, Any]
 
@@ -39,21 +38,21 @@ PLOTLY_MARKER_SYMBOLS = {
 }
 
 
-def build_setup(payload) -> SetupConfig:
-    return SetupConfig(
+def build_setup(payload) -> LegacySetup:
+    return LegacySetup(
         name=payload.name,
         pressure_unit=payload.pressure_unit,
         pressure_coefficient=payload.pressure_coefficient,
         vessel_volume=payload.vessel_volume_ml,
         water_volume=payload.water_volume_ml,
         time_column=payload.time_column,
-        data_columns=[column.model_dump() for column in payload.data_columns],
+        data_columns=tuple(column.model_dump() for column in payload.data_columns),
     )
 
 
 def convert_pressure_for_display(
     data: ExperimentalData,
-    setup: SetupConfig,
+    setup: LegacySetup,
     settings: PlotSettingsPayload,
 ) -> ExperimentalData:
     pressure_columns = []
@@ -390,7 +389,7 @@ def _base_layout(
     }
 
 
-def _get_pressure_source_unit(column: str, data: ExperimentalData, setup: SetupConfig) -> str:
+def _get_pressure_source_unit(column: str, data: ExperimentalData, setup: LegacySetup) -> str:
     raw_parsed_unit = str(data.units.get(column, "")).strip()
     parsed_unit = normalize_pressure_unit(raw_parsed_unit)
     if parsed_unit:

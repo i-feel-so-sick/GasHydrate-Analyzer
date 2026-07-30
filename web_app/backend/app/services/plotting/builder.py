@@ -25,10 +25,10 @@ from typing import Final
 from app.domain.channel import ChannelRole
 from app.domain.errors import NotFoundError
 from app.domain.installation import InstallationKey
+from app.domain.pressure_units import convert_pressure_series
+from app.domain.pressure_units import normalize_pressure_unit
 from app.schemas.common import ChartSpec
 from app.services.parsing.parser import ParsedDataset
-from visualize_app.utils.pressure_units import convert_pressure_series
-from visualize_app.utils.pressure_units import normalize_pressure_unit
 
 #: Цветовая палитра для графиков. Цвет выбирается циклически по индексу роли.
 PALETTE: Final[tuple[str, ...]] = (

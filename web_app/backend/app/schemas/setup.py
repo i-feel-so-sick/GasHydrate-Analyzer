@@ -10,7 +10,7 @@ from pydantic import Field
 from pydantic import field_validator
 from pydantic import model_validator
 
-from visualize_app.utils.pressure_units import normalize_pressure_unit
+from app.domain.pressure_units import normalize_pressure_unit
 
 from .common import DataColumnSchema
 from .common import NonEmptyString

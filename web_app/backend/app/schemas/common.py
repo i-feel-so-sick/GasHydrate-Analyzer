@@ -12,7 +12,7 @@ from pydantic import StringConstraints
 from pydantic import ValidationInfo
 from pydantic import field_validator
 
-from visualize_app.utils.pressure_units import normalize_pressure_unit
+from app.domain.pressure_units import normalize_pressure_unit
 
 NonEmptyString = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1)]
 

@@ -1,8 +1,8 @@
 services:
   backend:
     build:
-      context: ..
-      dockerfile: web_app/backend/Dockerfile
+      context: .
+      dockerfile: backend/Dockerfile
     working_dir: /app
     env_file:
       - ./backend/.env
@@ -10,10 +10,10 @@ services:
       HOST: ${BACKEND_HOST:-0.0.0.0}
       PORT: ${BACKEND_PORT:-8000}
       RELOAD: ${BACKEND_RELOAD:-true}
-      PYTHONPATH: /app/src:/app/web_app/backend
-    command: ["python", "web_app/backend/run.py"]
+      PYTHONPATH: /app/backend
+    command: ["python", "backend/run.py"]
     volumes:
-      - ..:/app
+      - ./backend:/app/backend
     ports:
       - "${BACKEND_PORT:-8000}:${BACKEND_PORT:-8000}"
     healthcheck:

@@ -29,8 +29,8 @@ import pandas as pd
 
 from app.domain.channel import ChannelProfile
 from app.domain.channel import ChannelRole
-from visualize_app.utils.pressure_units import convert_pressure_series
-from visualize_app.utils.pressure_units import normalize_pressure_unit
+from app.domain.pressure_units import convert_pressure_series
+from app.domain.pressure_units import normalize_pressure_unit
 
 from .parser import DataParser
 from .parser import ParsedDataset

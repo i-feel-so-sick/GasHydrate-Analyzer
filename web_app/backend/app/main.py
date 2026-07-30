@@ -18,17 +18,13 @@ from fastapi import HTTPException
 from fastapi import UploadFile
 from fastapi.middleware.cors import CORSMiddleware
 
-from visualize_app.services.excel_parser import ExcelParser
-from visualize_app.services.excel_parser import ExcelParserError
-from visualize_app.services.solubility_engine import analyze_solubility
-from visualize_app.utils.setup_config import DEFAULT_TIME_COLUMN
-from visualize_app.utils.setup_config import get_default_data_columns
-from visualize_app.utils.setup_config import normalize_data_columns
-from visualize_app.utils.setup_config import normalize_time_column
-
 from .api.analyze import router as installations_router
 from .api.reference import router as reference_router
 from .api.transition import router as transition_router
+from .domain.legacy_data import DEFAULT_TIME_COLUMN
+from .domain.legacy_data import get_default_data_columns
+from .domain.legacy_data import normalize_data_columns
+from .domain.legacy_data import normalize_time_column
 from .infrastructure.uploads import UploadTooLargeError
 from .infrastructure.uploads import UploadValidationError
 from .infrastructure.uploads import safe_display_filename
@@ -46,9 +42,12 @@ from .schemas import DataColumnSchema
 from .schemas import FileInspectionResponse
 from .schemas import PlotSettingsPayload
 from .schemas import SetupPayload
+from .services.parsing.legacy_parser import ExcelParser
+from .services.parsing.legacy_parser import ExcelParserError
 from .services.parsing.table_reader import CSV_SUFFIXES
 from .services.parsing.table_reader import EXCEL_SUFFIXES
 from .services.parsing.table_reader import read_tabular_file
+from .services.solubility_engine import analyze_solubility
 
 logger = logging.getLogger(__name__)
 
