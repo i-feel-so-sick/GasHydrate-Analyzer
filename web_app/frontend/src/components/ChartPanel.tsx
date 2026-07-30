@@ -263,7 +263,7 @@ function buildThemedLayout(
     ...restLayout,
     paper_bgcolor: tokens.paper,
     plot_bgcolor: tokens.plot,
-    font: { color: tokens.textMuted, family: "Inter, system-ui, sans-serif", size: 12 },
+    font: { color: tokens.textMuted, family: "system-ui, sans-serif", size: 12 },
     hovermode: "x unified",
     dragmode: picking ? false : "pan",
     margin: buildMargin(restLayout),
@@ -276,7 +276,7 @@ function buildThemedLayout(
     hoverlabel: {
       bgcolor: tokens.hoverBg,
       bordercolor: tokens.hoverBorder,
-      font: { color: tokens.hoverText, family: "Inter, system-ui, sans-serif", size: 12 },
+      font: { color: tokens.hoverText, family: "system-ui, sans-serif", size: 12 },
     },
     xaxis: {
       ...(restLayout.xaxis ?? {}),

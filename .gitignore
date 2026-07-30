@@ -70,6 +70,7 @@ dmypy.json
 
 # PyInstaller
 *.spec
+!web_app/desktop/backend.spec
 
 # Claude Code
 .claude/
@@ -88,6 +89,9 @@ dmypy.json
 .cache/
 
 # Frontend dependencies and build output
+web_app/node_modules/
+web_app/out/
+web_app/.desktop-build/
 web_app/frontend/node_modules/
 web_app/frontend/.vite/
 web_app/frontend/*.tsbuildinfo

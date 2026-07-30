@@ -1,0 +1,26 @@
+{
+  "name": "gas-hydrate-desktop",
+  "productName": "GasHydrate Analyzer",
+  "version": "0.2.0",
+  "description": "Desktop distribution of the GasHydrate Analyzer web application",
+  "author": "Teplophysica",
+  "private": true,
+  "main": "desktop/main.cjs",
+  "engines": {
+    "node": ">=22.12.0"
+  },
+  "scripts": {
+    "desktop:frontend": "npm --prefix frontend run build",
+    "desktop:backend": "uv run pyinstaller --noconfirm --clean --distpath .desktop-build/backend --workpath .desktop-build/pyinstaller desktop/backend.spec",
+    "desktop:prepare": "npm run desktop:frontend && npm run desktop:backend",
+    "desktop:package": "npm run desktop:prepare && electron-forge package",
+    "desktop:make": "npm run desktop:prepare && electron-forge make"
+  },
+  "devDependencies": {
+    "@electron-forge/cli": "^7.11.2",
+    "@electron-forge/maker-dmg": "^7.11.2",
+    "@electron-forge/maker-squirrel": "^7.11.2",
+    "@electron-forge/maker-zip": "^7.11.2",
+    "electron": "^43.2.0"
+  }
+}

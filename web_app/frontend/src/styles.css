@@ -1,5 +1,3 @@
-@import url("https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap");
-
 /* ─── Light ─────────────────────────────────────────────── */
 :root,
 :root[data-theme="light"] {
@@ -85,7 +83,7 @@ html, body, #root {
 }
 
 html {
-  font-family: "Inter", system-ui, -apple-system, sans-serif;
+  font-family: system-ui, -apple-system, "Segoe UI", sans-serif;
   font-size: 14px;
   line-height: 1.5;
   font-feature-settings: "cv11", "ss01";

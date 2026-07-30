@@ -4,6 +4,7 @@
 
 - `backend` — FastAPI, парсинг экспериментальных файлов и расчёты;
 - `frontend` — React, TypeScript и Plotly;
+- `desktop` — упаковка web-приложения в Windows `.exe` и macOS `.app`/`.dmg`;
 - `docker-compose.yml` — совместный запуск backend и frontend.
 
 Все команды ниже выполняются из каталога `web_app`. Корневой desktop-проект
@@ -109,6 +110,25 @@ docker compose down -v
 Docker собирает backend только из содержимого `web_app`; доступ к корневым
 `pyproject.toml` и `src/visualize_app` не используется.
 
+## Desktop-приложение
+
+Web-интерфейс можно собрать в автономное desktop-приложение. Пользователю не
+потребуется устанавливать Python, Node.js или вручную запускать backend.
+На машине сборки desktop-версии требуется Node.js 22.12+.
+
+Кратко:
+
+```bash
+uv sync --frozen
+npm ci
+npm --prefix frontend ci
+npm run desktop:make
+```
+
+Windows-версия собирается на Windows, macOS-версия — на macOS. Полная
+инструкция, структура пакета, подпись и расположение артефактов описаны в
+[`desktop/README.md`](desktop/README.md).
+
 ## Архитектура backend
 
 Корнем Python-пакета является `web_app/backend`, основной пакет — `app`.
@@ -157,7 +177,9 @@ from app.services.parsing.excel_parser import ExcelDataParser
 ```text
 web_app/
 ├── backend/             FastAPI-приложение и backend-тесты
+├── desktop/             Electron launcher, PyInstaller spec и инструкция
 ├── frontend/            React-приложение и frontend-тесты
+├── package.json         команды сборки desktop-приложения
 ├── pyproject.toml       Python-зависимости web-приложения
 ├── uv.lock              зафиксированные Python-зависимости
 ├── docker-compose.yml   совместный запуск
