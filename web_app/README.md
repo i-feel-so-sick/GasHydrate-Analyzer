@@ -13,7 +13,7 @@
 
 - Python 3.10+;
 - `uv`;
-- Node.js 20.19+ и `npm`;
+- Node.js 20.19+ в ветке 20.x либо Node.js 22.12+ и `npm`;
 - Docker Desktop либо Docker Engine с Compose plugin — только для запуска в
   контейнерах.
 
@@ -42,7 +42,7 @@ Copy-Item .\frontend\.env.example .\frontend\.env
 Установите зависимости:
 
 ```bash
-uv sync
+uv sync --frozen
 npm --prefix frontend ci
 ```
 
@@ -64,7 +64,13 @@ npm --prefix frontend run dev
 - backend: `http://localhost:8000`;
 - проверка backend: `http://localhost:8000/api/health`.
 
-## Запуск через Docker Compose
+## Локальный запуск через Docker Compose
+
+Текущий Compose-файл предназначен для разработки: backend запускается с
+автоперезагрузкой, frontend — через Vite dev server, а исходный код подключается
+в контейнеры bind mount-томами. Для публичного production-развёртывания нужны
+отдельные production-образы, ASGI-сервер без reload и раздача собранного
+frontend через reverse proxy.
 
 Из каталога `web_app` создайте все три файла окружения:
 
@@ -102,6 +108,19 @@ docker compose down -v
 
 Docker собирает backend только из содержимого `web_app`; доступ к корневым
 `pyproject.toml` и `src/visualize_app` не используется.
+
+## Архитектура backend
+
+Корнем Python-пакета является `web_app/backend`, основной пакет — `app`.
+Внутренние импорты всегда абсолютные, например:
+
+```python
+from app.services.parsing.excel_parser import ExcelDataParser
+```
+
+Относительные импорты запрещены правилом Ruff `TID252`. Команды backend следует
+запускать из `web_app`, как показано выше: локальный launcher и Docker
+настраивают путь импорта `backend` без зависимости от корневого desktop-пакета.
 
 ## Конфигурация
 
@@ -155,8 +174,10 @@ routing.
 
 ```bash
 uv run ruff check backend
+uv run ruff format --check backend
 uv run pyright
 uv run pytest backend/tests -q
 npm --prefix frontend test
+npm --prefix frontend run typecheck
 npm --prefix frontend run build
 ```

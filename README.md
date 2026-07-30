@@ -13,7 +13,7 @@
 ## Установка
 
 Для desktop нужны Python 3.10+ и `uv`. Web-приложению дополнительно требуется
-Node.js 20.19+.
+Node.js 20.19+ в ветке 20.x либо Node.js 22.12+.
 
 ```bash
 uv sync --all-groups
@@ -31,7 +31,7 @@ Web-приложение устанавливается и запускаетс�
 
 ```bash
 cd web_app
-uv sync
+uv sync --frozen
 npm --prefix frontend ci
 ```
 
