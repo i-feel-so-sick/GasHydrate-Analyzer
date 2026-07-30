@@ -1,3 +1,5 @@
+import { useEffect, useState } from "react";
+import { markerStyleOptions } from "../lib/plotSettingsOptions";
 import type {
   ChartSpec,
   ChartVisualSettings,
@@ -5,26 +7,12 @@ import type {
   PlotSettingsPayload,
 } from "../lib/types";
 
-const markerOptions = [
-  { value: "o", label: "Круг" },
-  { value: "s", label: "Квадрат" },
-  { value: "^", label: "Треугольник вверх" },
-  { value: "D", label: "Ромб" },
-  { value: "v", label: "Треугольник вниз" },
-  { value: "<", label: "Треугольник влево" },
-  { value: ">", label: "Треугольник вправо" },
-  { value: "p", label: "Пятиугольник" },
-  { value: "h", label: "Шестиугольник" },
-  { value: "*", label: "Звезда" },
-];
-
 type Props = {
   charts: ChartSpec[];
   baseSettings: PlotSettingsPayload;
   overrides: ChartVisualSettingsOverrides;
   onPatch: (chartId: string, patch: Partial<ChartVisualSettings>) => void;
   onReset: (chartId: string) => void;
-  onClose: () => void;
 };
 
 export function OverlayChartSettingsPanel({
@@ -33,61 +21,78 @@ export function OverlayChartSettingsPanel({
   overrides,
   onPatch,
   onReset,
-  onClose,
 }: Props) {
+  const [expandedChartIds, setExpandedChartIds] = useState<Set<string>>(
+    () => new Set(charts[0] ? [charts[0].id] : []),
+  );
+  useEffect(() => {
+    setExpandedChartIds((current) => {
+      const availableIds = new Set(charts.map((chart) => chart.id));
+      const next = new Set(
+        [...current].filter((chartId) => availableIds.has(chartId)),
+      );
+      if (next.size === 0 && charts[0]) next.add(charts[0].id);
+      return next;
+    });
+  }, [charts]);
+
+  function toggleChart(chartId: string) {
+    setExpandedChartIds((current) => {
+      const next = new Set(current);
+      if (next.has(chartId)) {
+        next.delete(chartId);
+      } else {
+        next.add(chartId);
+      }
+      return next;
+    });
+  }
+
   return (
-    <div
-      className="overlay-settings-popover"
-      role="dialog"
-      aria-label="Настройки графиков"
-    >
-      <div className="overlay-settings-popover__header">
-        <div>
-          <div className="overlay-settings-popover__title">
-            Настройки графиков
-          </div>
-          <div className="overlay-settings-popover__hint">
-            Изменения применяются сразу
-          </div>
-        </div>
-        <button
-          type="button"
-          className="overlay-settings-popover__close"
-          onClick={onClose}
-          aria-label="Закрыть настройки графиков"
-          title="Закрыть"
-        >
-          ×
-        </button>
-      </div>
+    <div className="overlay-chart-settings-panel">
+      {charts.map((chart) => {
+        const override = overrides[chart.id];
+        const isExpanded = expandedChartIds.has(chart.id);
+        const settings: ChartVisualSettings = {
+          line_width: baseSettings.line_width,
+          line_alpha: baseSettings.line_alpha,
+          show_markers: baseSettings.show_markers,
+          marker_size: baseSettings.marker_size,
+          marker_style: baseSettings.marker_style,
+          ...override,
+        };
 
-      <div className="overlay-settings-popover__list">
-        {charts.map((chart) => {
-          const override = overrides[chart.id];
-          const settings: ChartVisualSettings = {
-            line_width: baseSettings.line_width,
-            line_alpha: baseSettings.line_alpha,
-            show_markers: baseSettings.show_markers,
-            marker_size: baseSettings.marker_size,
-            marker_style: baseSettings.marker_style,
-            ...override,
-          };
-
-          return (
-            <section className="overlay-chart-settings" key={chart.id}>
-              <div className="overlay-chart-settings__heading">
+        return (
+          <section className="overlay-chart-settings" key={chart.id}>
+            <div className="overlay-chart-settings__heading">
+              <button
+                type="button"
+                className="overlay-chart-settings__toggle"
+                onClick={() => toggleChart(chart.id)}
+                aria-expanded={isExpanded}
+              >
+                <span
+                  className={`overlay-chart-settings__chevron${
+                    isExpanded ? " is-expanded" : ""
+                  }`}
+                  aria-hidden
+                >
+                  ›
+                </span>
                 <span title={chart.title}>{chart.title}</span>
-                {override && (
-                  <button
-                    type="button"
-                    className="overlay-chart-settings__reset"
-                    onClick={() => onReset(chart.id)}
-                  >
-                    Сбросить
-                  </button>
-                )}
-              </div>
+              </button>
+              {override && (
+                <button
+                  type="button"
+                  className="overlay-chart-settings__reset"
+                  onClick={() => onReset(chart.id)}
+                >
+                  Сбросить
+                </button>
+              )}
+            </div>
 
+            {isExpanded && (
               <div className="overlay-chart-settings__grid">
                 <label className="overlay-chart-setting">
                   <span>Толщина линии</span>
@@ -131,7 +136,7 @@ export function OverlayChartSettingsPanel({
                   </div>
                 </label>
 
-                <label className="toggle overlay-chart-setting__toggle">
+                <label className="toggle overlay-chart-setting__markers-toggle">
                   <input
                     type="checkbox"
                     checked={settings.show_markers}
@@ -176,7 +181,7 @@ export function OverlayChartSettingsPanel({
                       onPatch(chart.id, { marker_style: event.target.value })
                     }
                   >
-                    {markerOptions.map((option) => (
+                    {markerStyleOptions.map((option) => (
                       <option key={option.value} value={option.value}>
                         {option.label}
                       </option>
@@ -184,10 +189,10 @@ export function OverlayChartSettingsPanel({
                   </select>
                 </label>
               </div>
-            </section>
-          );
-        })}
-      </div>
+            )}
+          </section>
+        );
+      })}
     </div>
   );
 }

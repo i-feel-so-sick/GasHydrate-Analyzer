@@ -49,11 +49,13 @@ import {
   validateLegacySettings,
 } from "./lib/legacySettings";
 import { applyLiveDataSettings } from "./lib/livePlotSettings";
+import { markerStyleOptions } from "./lib/plotSettingsOptions";
 import { useTheme } from "./lib/theme";
 
 type TabId = "hydrate" | "data" | "solubility";
 type MenuId = "file" | "schema" | "setup" | "plot" | "experiment";
 type ChartViewMode = "single" | "overlay";
+type PlotSettingsScope = "all" | "individual";
 
 const EMPTY_EXPERIMENT: ExperimentConfig = {
   installation: null,
@@ -177,17 +179,6 @@ const IconChart = ({ size = 14 }) => (
   <svg width={size} height={size} viewBox="0 0 24 24" {...iconProps}>
     <line x1="3" y1="20" x2="21" y2="20" />
     <polyline points="4 15 9 10 13 14 20 7" />
-  </svg>
-);
-
-const IconSliders = ({ size = 14 }) => (
-  <svg width={size} height={size} viewBox="0 0 24 24" {...iconProps}>
-    <line x1="4" y1="6" x2="20" y2="6" />
-    <circle cx="9" cy="6" r="2" />
-    <line x1="4" y1="12" x2="20" y2="12" />
-    <circle cx="15" cy="12" r="2" />
-    <line x1="4" y1="18" x2="20" y2="18" />
-    <circle cx="11" cy="18" r="2" />
   </svg>
 );
 
@@ -465,7 +456,8 @@ export default function App() {
   const [activeTab, setActiveTab] = useState<TabId>("hydrate");
   const [activeChartId, setActiveChartId] = useState<string>("");
   const [chartViewMode, setChartViewMode] = useState<ChartViewMode>("single");
-  const [overlaySettingsOpen, setOverlaySettingsOpen] = useState(false);
+  const [plotSettingsScope, setPlotSettingsScope] =
+    useState<PlotSettingsScope>("all");
   const [overlayChartSettings, setOverlayChartSettings] =
     useState<ChartVisualSettingsOverrides>({});
   const [overlaySelection, dispatchOverlaySelection] = useReducer(
@@ -694,7 +686,7 @@ export default function App() {
   }, [chartDataGeneration]);
 
   useEffect(() => {
-    setOverlaySettingsOpen(false);
+    setPlotSettingsScope("all");
     setOverlayChartSettings({});
   }, [activeTab, chartDataGeneration]);
 
@@ -734,23 +726,8 @@ export default function App() {
   }, [openMenu]);
 
   useEffect(() => {
-    if (!overlaySettingsOpen) return;
-    function onKey(event: KeyboardEvent) {
-      if (event.key === "Escape") setOverlaySettingsOpen(false);
-    }
-    function onClick(event: MouseEvent) {
-      const target = event.target as HTMLElement;
-      if (!target.closest(".overlay-settings-wrap")) {
-        setOverlaySettingsOpen(false);
-      }
-    }
-    document.addEventListener("keydown", onKey);
-    document.addEventListener("mousedown", onClick);
-    return () => {
-      document.removeEventListener("keydown", onKey);
-      document.removeEventListener("mousedown", onClick);
-    };
-  }, [overlaySettingsOpen]);
+    if (!isOverlayMode) setPlotSettingsScope("all");
+  }, [isOverlayMode]);
 
   const resetChartView = useCallback(() => {
     setChartViewMode("single");
@@ -1395,7 +1372,6 @@ export default function App() {
     }
     activeTabRef.current = tab;
     setChartViewMode("single");
-    setOverlaySettingsOpen(false);
     dispatchOverlaySelection({ type: "reset" });
     setActiveChartId("");
     setOpenMenu(null);
@@ -1411,7 +1387,6 @@ export default function App() {
     });
     setChartViewMode(mode);
     if (mode === "single") {
-      setOverlaySettingsOpen(false);
       const selectedChart = activeCharts.find((chart) =>
         overlaySelectedIds.includes(chart.id),
       );
@@ -1440,7 +1415,6 @@ export default function App() {
       const fallbackChart = activeCharts.find((chart) => chart.id !== chartId);
       setActiveChartId(fallbackChart?.id ?? chartId);
       setChartViewMode("single");
-      setOverlaySettingsOpen(false);
       dispatchOverlaySelection({ type: "reset" });
       return;
     }
@@ -1608,39 +1582,6 @@ export default function App() {
                 </span>
                 Наложение
               </button>
-
-              {isOverlayMode && plotSettings && (
-                <div className="overlay-settings-wrap">
-                  <button
-                    type="button"
-                    className={`overlay-toggle${
-                      overlaySettingsOpen ? " is-active" : ""
-                    }`}
-                    onClick={(event) => {
-                      event.preventDefault();
-                      setOverlaySettingsOpen((current) => !current);
-                    }}
-                    aria-expanded={overlaySettingsOpen}
-                    title="Настроить каждый наложенный график отдельно"
-                  >
-                    <span className="overlay-toggle__icon">
-                      <IconSliders size={13} />
-                    </span>
-                    Настройки графиков
-                  </button>
-
-                  {overlaySettingsOpen && (
-                    <OverlayChartSettingsPanel
-                      charts={overlaySelectedCharts}
-                      baseSettings={plotSettings}
-                      overrides={overlayChartSettings}
-                      onPatch={patchOverlayChartSettings}
-                      onReset={resetOverlayChartSettings}
-                      onClose={() => setOverlaySettingsOpen(false)}
-                    />
-                  )}
-                </div>
-              )}
 
               <div
                 className={`chart-pills chart-pills--inline${
@@ -2092,105 +2033,194 @@ export default function App() {
   }
 
   function renderPlotDropdown() {
+    const showIndividualSettings =
+      isOverlayMode &&
+      plotSettingsScope === "individual" &&
+      plotSettings !== null;
+
     return (
       <div className="dd-body">
         <div className="dd-header">
-          <span className="dd-header__title">Отображение графиков</span>
+          <span className="dd-header__title">Настройки графиков</span>
           <span className="dd-header__hint">Изменения применяются сразу</span>
         </div>
 
-        <div className="field-grid">
-          <div className="field">
-            <label>Единица давления на графике</label>
-            <select
-              className="input"
-              value={plotSettings?.pressure_display_unit ?? "бар"}
-              onChange={(e) =>
-                patchPlotSettings({ pressure_display_unit: e.target.value })
-              }
+        {isOverlayMode && (
+          <div
+            className="plot-settings-scope"
+            role="group"
+            aria-label="Область применения настроек"
+          >
+            <button
+              type="button"
+              className={plotSettingsScope === "all" ? "is-active" : ""}
+              onClick={() => setPlotSettingsScope("all")}
             >
-              {pressureDisplayOptions.map((o) => (
-                <option key={o.value} value={o.value}>
-                  {o.label}
-                </option>
-              ))}
-            </select>
+              Все графики
+            </button>
+            <button
+              type="button"
+              className={plotSettingsScope === "individual" ? "is-active" : ""}
+              onClick={() => setPlotSettingsScope("individual")}
+              disabled={overlaySelectedCharts.length === 0}
+            >
+              Отдельные графики
+            </button>
           </div>
-          <div className="field">
-            <label>Прореживание сигнала</label>
-            <div className="range-row">
-              <input
-                type="range"
-                min="1"
-                max="50"
-                value={plotSettings?.signal_downsample_factor ?? 1}
-                onChange={(e) =>
-                  patchPlotSettings({
-                    signal_downsample_factor: Number(e.target.value),
-                  })
-                }
-              />
-              <span className="range-row__value">
-                ×{plotSettings?.signal_downsample_factor ?? 1}
-              </span>
-            </div>
-          </div>
-          <div className="field">
-            <label>Толщина линии</label>
-            <div className="range-row">
-              <input
-                type="range"
-                min="0.5"
-                max="12"
-                step="0.5"
-                value={plotSettings?.line_width ?? 2}
-                onChange={(e) =>
-                  patchPlotSettings({ line_width: Number(e.target.value) })
-                }
-              />
-              <span className="range-row__value">{plotSettings?.line_width ?? 2} px</span>
-            </div>
-          </div>
-          <div className="field">
-            <label>Размер маркера</label>
-            <div className="range-row">
-              <input
-                type="range"
-                min="1"
-                max="24"
-                step="1"
-                value={plotSettings?.marker_size ?? 4}
-                onChange={(e) =>
-                  patchPlotSettings({ marker_size: Number(e.target.value) })
-                }
-              />
-              <span className="range-row__value">{plotSettings?.marker_size ?? 4}</span>
-            </div>
-          </div>
-        </div>
+        )}
 
-        <div className="toggle-row">
-          <label className="toggle">
-            <input
-              type="checkbox"
-              checked={plotSettings?.show_markers ?? false}
-              onChange={(e) =>
-                patchPlotSettings({ show_markers: e.target.checked })
-              }
-            />
-            Показывать маркеры точек
-          </label>
-          <label className="toggle">
-            <input
-              type="checkbox"
-              checked={plotSettings?.show_grid ?? true}
-              onChange={(e) =>
-                patchPlotSettings({ show_grid: e.target.checked })
-              }
-            />
-            Показывать сетку
-          </label>
-        </div>
+        {showIndividualSettings ? (
+          <OverlayChartSettingsPanel
+            charts={overlaySelectedCharts}
+            baseSettings={plotSettings}
+            overrides={overlayChartSettings}
+            onPatch={patchOverlayChartSettings}
+            onReset={resetOverlayChartSettings}
+          />
+        ) : (
+          <>
+            <div className="field-grid">
+              <div className="field">
+                <label>Единица давления на графике</label>
+                <select
+                  className="input"
+                  value={plotSettings?.pressure_display_unit ?? "бар"}
+                  onChange={(event) =>
+                    patchPlotSettings({
+                      pressure_display_unit: event.target.value,
+                    })
+                  }
+                >
+                  {pressureDisplayOptions.map((option) => (
+                    <option key={option.value} value={option.value}>
+                      {option.label}
+                    </option>
+                  ))}
+                </select>
+              </div>
+              <div className="field">
+                <label>Прореживание сигнала</label>
+                <div className="range-row">
+                  <input
+                    type="range"
+                    min="1"
+                    max="50"
+                    value={plotSettings?.signal_downsample_factor ?? 1}
+                    onChange={(event) =>
+                      patchPlotSettings({
+                        signal_downsample_factor: Number(event.target.value),
+                      })
+                    }
+                  />
+                  <span className="range-row__value">
+                    ×{plotSettings?.signal_downsample_factor ?? 1}
+                  </span>
+                </div>
+              </div>
+              <div className="field">
+                <label>Толщина линии</label>
+                <div className="range-row">
+                  <input
+                    type="range"
+                    min="0.5"
+                    max="12"
+                    step="0.5"
+                    value={plotSettings?.line_width ?? 2}
+                    onChange={(event) =>
+                      patchPlotSettings({
+                        line_width: Number(event.target.value),
+                      })
+                    }
+                  />
+                  <span className="range-row__value">
+                    {plotSettings?.line_width ?? 2} px
+                  </span>
+                </div>
+              </div>
+              <div className="field">
+                <label>Прозрачность</label>
+                <div className="range-row">
+                  <input
+                    type="range"
+                    min="0.1"
+                    max="1"
+                    step="0.05"
+                    value={plotSettings?.line_alpha ?? 1}
+                    onChange={(event) =>
+                      patchPlotSettings({
+                        line_alpha: Number(event.target.value),
+                      })
+                    }
+                  />
+                  <span className="range-row__value">
+                    {Math.round((plotSettings?.line_alpha ?? 1) * 100)}%
+                  </span>
+                </div>
+              </div>
+              <div className="field">
+                <label>Размер маркера</label>
+                <div className="range-row">
+                  <input
+                    type="range"
+                    min="1"
+                    max="24"
+                    step="1"
+                    value={plotSettings?.marker_size ?? 4}
+                    disabled={!plotSettings?.show_markers}
+                    onChange={(event) =>
+                      patchPlotSettings({
+                        marker_size: Number(event.target.value),
+                      })
+                    }
+                  />
+                  <span className="range-row__value">
+                    {plotSettings?.marker_size ?? 4}
+                  </span>
+                </div>
+              </div>
+              <div className="field">
+                <label>Форма маркера</label>
+                <select
+                  className="input"
+                  value={plotSettings?.marker_style ?? "o"}
+                  disabled={!plotSettings?.show_markers}
+                  onChange={(event) =>
+                    patchPlotSettings({ marker_style: event.target.value })
+                  }
+                >
+                  {markerStyleOptions.map((option) => (
+                    <option key={option.value} value={option.value}>
+                      {option.label}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            </div>
+
+            <div className="toggle-row">
+              <label className="toggle">
+                <input
+                  type="checkbox"
+                  checked={plotSettings?.show_markers ?? false}
+                  onChange={(event) =>
+                    patchPlotSettings({ show_markers: event.target.checked })
+                  }
+                />
+                Показывать маркеры точек
+              </label>
+              <label className="toggle">
+                <input
+                  type="checkbox"
+                  checked={plotSettings?.show_grid ?? true}
+                  onChange={(event) =>
+                    patchPlotSettings({ show_grid: event.target.checked })
+                  }
+                />
+                Показывать сетку
+              </label>
+            </div>
+          </>
+        )}
       </div>
     );
   }

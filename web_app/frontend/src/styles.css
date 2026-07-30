@@ -732,79 +732,47 @@ button, input, select, textarea {
   justify-content: center;
 }
 
-.overlay-settings-wrap {
-  position: relative;
-  flex: 0 0 auto;
+.plot-settings-scope {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 3px;
+  padding: 3px;
+  border-radius: 7px;
+  background: var(--bg-3);
 }
 
-.overlay-settings-popover {
-  position: absolute;
-  z-index: 40;
-  top: calc(100% + 8px);
-  left: 0;
-  width: 440px;
-  max-height: calc(100vh - 150px);
-  display: flex;
-  flex-direction: column;
-  overflow: hidden;
-  border: 1px solid var(--border-strong);
-  border-radius: 9px;
-  background: var(--bg);
-  color: var(--text);
-  box-shadow: var(--shadow-lg);
-}
-
-.overlay-settings-popover__header {
-  display: flex;
-  align-items: flex-start;
-  justify-content: space-between;
-  gap: 16px;
-  padding: 14px 16px 12px;
-  border-bottom: 1px solid var(--border);
-  background: var(--bg-2);
-}
-
-.overlay-settings-popover__title {
-  font-size: 14px;
-  font-weight: 650;
-  letter-spacing: -0.01em;
-}
-
-.overlay-settings-popover__hint {
-  margin-top: 2px;
-  color: var(--text-3);
-  font-size: 11.5px;
-}
-
-.overlay-settings-popover__close {
-  width: 26px;
-  height: 26px;
-  flex: 0 0 auto;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
+.plot-settings-scope button {
+  min-height: 30px;
+  padding: 5px 10px;
   border: 0;
   border-radius: 5px;
   background: transparent;
   color: var(--text-3);
-  font-size: 20px;
-  line-height: 1;
+  font-size: 12px;
+  font-weight: 550;
   cursor: pointer;
 }
 
-.overlay-settings-popover__close:hover {
-  background: var(--bg-hover);
+.plot-settings-scope button:hover:not(:disabled) {
   color: var(--text);
 }
 
-.overlay-settings-popover__list {
-  min-height: 0;
-  overflow-y: auto;
-  overscroll-behavior: contain;
+.plot-settings-scope button.is-active {
+  background: var(--bg);
+  color: var(--text);
+  box-shadow: var(--shadow-sm);
+}
+
+.plot-settings-scope button:disabled {
+  cursor: not-allowed;
+  opacity: 0.45;
+}
+
+.overlay-chart-settings-panel {
+  border-top: 1px solid var(--border);
 }
 
 .overlay-chart-settings {
-  padding: 14px 16px 16px;
   border-bottom: 1px solid var(--border);
 }
 
@@ -818,20 +786,51 @@ button, input, select, textarea {
   align-items: center;
   justify-content: space-between;
   gap: 12px;
-  margin-bottom: 12px;
+  min-height: 42px;
   font-size: 13px;
   font-weight: 600;
 }
 
-.overlay-chart-settings__heading > span {
+.overlay-chart-settings__toggle {
+  min-width: 0;
+  flex: 1 1 auto;
+  align-self: stretch;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 4px;
+  border: 0;
+  background: transparent;
+  color: var(--text);
+  text-align: left;
+  cursor: pointer;
+}
+
+.overlay-chart-settings__toggle > span:last-child {
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 
+.overlay-chart-settings__chevron {
+  flex: 0 0 auto;
+  color: var(--text-3);
+  font-size: 20px;
+  font-weight: 400;
+  line-height: 1;
+  transform: rotate(0deg);
+  transition: transform 140ms ease, color 140ms ease;
+}
+
+.overlay-chart-settings__chevron.is-expanded {
+  color: var(--text-2);
+  transform: rotate(90deg);
+}
+
 .overlay-chart-settings__reset {
   flex: 0 0 auto;
+  padding: 4px;
   border: 0;
   background: transparent;
   color: var(--accent);
@@ -847,6 +846,7 @@ button, input, select, textarea {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 13px 16px;
+  padding: 4px 4px 16px 28px;
 }
 
 .overlay-chart-setting {
@@ -859,7 +859,7 @@ button, input, select, textarea {
   font-weight: 500;
 }
 
-.overlay-chart-setting__toggle {
+.overlay-chart-setting__markers-toggle {
   align-self: end;
   min-height: 33px;
   font-size: 12px;
