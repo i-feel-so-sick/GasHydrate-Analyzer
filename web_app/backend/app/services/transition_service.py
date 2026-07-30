@@ -15,7 +15,6 @@
 
 from __future__ import annotations
 
-import bisect
 import json
 from dataclasses import dataclass
 from datetime import datetime
@@ -41,6 +40,7 @@ from app.services.parsing.excel_parser import ExcelDataParser
 from app.services.parsing.parser import DataParser
 from app.services.parsing.parser import ParsedDataset
 from app.services.parsing.parser import ParsedSeries
+from app.services.transition_snapshot import TransitionSnapshot
 
 T = TypeVar("T")
 
@@ -70,6 +70,8 @@ class TransitionService:
         request: TransitionRequest,
         file_path: Path,
         file_metadata: dict[str, str] | None = None,
+        expected_installation_key: str | None = None,
+        snapshot: TransitionSnapshot | None = None,
     ) -> TransitionResultDTO:
         """Выполнить расчёт §7 по загруженному файлу и параметрам.
 
@@ -77,6 +79,12 @@ class TransitionService:
             request: DTO с конфигурацией эксперимента и двумя маркерами.
             file_path: Путь к исходному файлу, ранее закэшированному по
                 ``file_token``.
+            expected_installation_key: Установка, с которой токен был связан
+                при анализе файла. Не позволяет переиспользовать токен с другим
+                профилем каналов.
+            snapshot: Компактная P/T-проекция, созданная тем же анализом.
+                Для токенов, выданных до введения snapshot-а, допустим ``None``:
+                тогда файл разбирается по старому пути.
 
         Returns:
             :class:`TransitionResultDTO` с результатом §7.3–§7.16.
@@ -88,6 +96,11 @@ class TransitionService:
         """
         config = request.config
         installation_key = str(_require(config.installation, "installation"))
+        if expected_installation_key is not None and installation_key != expected_installation_key:
+            raise ValidationError(
+                f"Файл был проанализирован для установки '{expected_installation_key}', "
+                f"а расчёт запрошен для '{installation_key}'. Постройте графики заново."
+            )
         gas_key = str(_require(config.gas, "gas"))
         method_key = str(_require(config.method, "method"))
 
@@ -103,15 +116,20 @@ class TransitionService:
         m_s_g = _require(config.m_s_g, "m_s_g")
         m_g_g = _require(config.m_g_g, "m_g_g")
 
-        metadata = file_metadata or {}
-        dataset = self._parser.parse(
-            file_path,
-            profile=installation.channel_profile(),
-            column_overrides=_column_overrides_from_metadata(metadata),
-            time_column=metadata.get("time_column") or None,
-        )
-        initial = _resolve_marker(dataset, request.marker_initial)
-        final = _resolve_marker(dataset, request.marker_final)
+        if snapshot is None:
+            metadata = file_metadata or {}
+            dataset = self._parser.parse(
+                file_path,
+                profile=installation.channel_profile(),
+                column_overrides=_column_overrides_from_metadata(metadata),
+                time_column=metadata.get("time_column") or None,
+                unit_overrides=_unit_overrides_from_metadata(metadata),
+            )
+            initial = _resolve_marker(dataset, request.marker_initial)
+            final = _resolve_marker(dataset, request.marker_final)
+        else:
+            initial = snapshot.lookup(request.marker_initial.timestamp_iso)
+            final = snapshot.lookup(request.marker_final.timestamp_iso)
         if final.index <= initial.index:
             raise ValidationError("Маркер конца должен быть позже маркера начала")
 
@@ -163,15 +181,39 @@ def _column_overrides_from_metadata(
     metadata: dict[str, str],
 ) -> dict[ChannelRole, str] | None:
     """Восстановить роль → колонка из metadata файла, сохранённой при анализе."""
-    raw_json = metadata.get("column_overrides_json")
+    return _role_overrides_from_metadata(
+        metadata,
+        metadata_key="column_overrides_json",
+        description="маппинг каналов",
+    )
+
+
+def _unit_overrides_from_metadata(
+    metadata: dict[str, str],
+) -> dict[ChannelRole, str] | None:
+    """Восстановить роль → исходная единица из metadata анализа."""
+    return _role_overrides_from_metadata(
+        metadata,
+        metadata_key="unit_overrides_json",
+        description="маппинг единиц",
+    )
+
+
+def _role_overrides_from_metadata(
+    metadata: dict[str, str],
+    *,
+    metadata_key: str,
+    description: str,
+) -> dict[ChannelRole, str] | None:
+    raw_json = metadata.get(metadata_key)
     if not raw_json:
         return None
     try:
         raw = json.loads(raw_json)
     except json.JSONDecodeError as exc:
-        raise ValidationError("Некорректный сохранённый маппинг каналов") from exc
+        raise ValidationError(f"Некорректный сохранённый {description}") from exc
     if not isinstance(raw, dict):
-        raise ValidationError("Сохранённый маппинг каналов должен быть объектом")
+        raise ValidationError(f"Сохранённый {description} должен быть объектом")
 
     parsed: dict[ChannelRole, str] = {}
     for key, value in raw.items():
@@ -180,13 +222,15 @@ def _column_overrides_from_metadata(
         try:
             role = ChannelRole(str(key))
         except ValueError as exc:
-            raise ValidationError(f"Неизвестная роль канала в metadata: '{key}'") from exc
+            raise ValidationError(
+                f"Неизвестная роль канала в сохранённом {description}: '{key}'"
+            ) from exc
         parsed[role] = str(value)
     return parsed or None
 
 
 def _resolve_marker(dataset: ParsedDataset, marker: MarkerPointPayload) -> _MarkerValues:
-    """Найти ближайшую к маркеру строку файла и вернуть $P$, $T$.
+    """Найти точную строку файла по маркеру и вернуть $P$, $T$.
 
     Стратегия: пользователь передаёт ISO-timestamp точки, выбранной кликом на
     графике. Благодаря тому, что :class:`ParsedDataset` возвращает
@@ -251,11 +295,11 @@ def _resolve_temperature_series(dataset: ParsedDataset) -> ParsedSeries | None:
 
 
 def _index_of_timestamp(timestamps: tuple[str, ...], target_iso: str) -> int:
-    """Найти индекс timestamp-а или ближайший слева.
+    """Найти точный индекс timestamp-а из проанализированного файла.
 
-    Клиент обязан присылать timestamp, существующий в файле. Но мы защитно
-    реализуем nearest-match через ``bisect``: это делает API устойчивым к
-    небольшому округлению на фронте.
+    Маркер должен содержать значение из ``timestamps_iso`` ответа анализа.
+    Приближённое сопоставление опасно: устаревший или ошибочный маркер иначе
+    незаметно выбирает другую строку и меняет физический расчёт.
 
     Args:
         timestamps: Упорядоченный кортеж ISO-timestamp-ов из файла.
@@ -265,31 +309,21 @@ def _index_of_timestamp(timestamps: tuple[str, ...], target_iso: str) -> int:
         Индекс строки.
 
     Raises:
-        ValidationError: Если timestamp раньше первой точки файла.
+        ValidationError: Если timestamp имеет неверный формат или отсутствует.
     """
-    if target_iso in timestamps:
-        return timestamps.index(target_iso)
-
-    # Точного совпадения нет — ищем ближайший по времени.
     try:
-        target_dt = datetime.fromisoformat(target_iso)
+        return timestamps.index(target_iso)
+    except ValueError:
+        pass
+
+    try:
+        datetime.fromisoformat(target_iso)
     except ValueError as exc:
         raise ValidationError(f"Неверный формат timestamp: {target_iso!r}") from exc
-
-    position = bisect.bisect_left(list(timestamps), target_iso)
-    if position == 0:
-        first_dt = datetime.fromisoformat(timestamps[0])
-        if target_dt < first_dt:
-            raise ValidationError(f"Timestamp {target_iso!r} раньше начала файла")
-        return 0
-    if position >= len(timestamps):
-        return len(timestamps) - 1
-
-    before_dt = datetime.fromisoformat(timestamps[position - 1])
-    after_dt = datetime.fromisoformat(timestamps[position])
-    if abs((target_dt - before_dt).total_seconds()) <= abs((after_dt - target_dt).total_seconds()):
-        return position - 1
-    return position
+    raise ValidationError(
+        f"Timestamp {target_iso!r} отсутствует в проанализированном файле; "
+        "выберите точку на текущем графике"
+    )
 
 
 def _to_dto(result: DomainTransitionResult) -> TransitionResultDTO:

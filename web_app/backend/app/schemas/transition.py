@@ -11,10 +11,21 @@ DTO эндпоинта расчёта массопереноса (ТЗ §7).
 
 from __future__ import annotations
 
+from typing import Annotated
+
 from pydantic import BaseModel
+from pydantic import BeforeValidator
 from pydantic import Field
 
+from .common import NonEmptyString
+from .common import reject_boolean_number
 from .setup import ExperimentConfigPayload
+
+FiniteFloat = Annotated[
+    float,
+    BeforeValidator(reject_boolean_number),
+    Field(allow_inf_nan=False),
+]
 
 
 class MarkerPointPayload(BaseModel):
@@ -34,9 +45,9 @@ class MarkerPointPayload(BaseModel):
         temperature_c: Температура в °C на момент точки (для сверки).
     """
 
-    timestamp_iso: str
-    pressure_kpa: float | None = None
-    temperature_c: float | None = None
+    timestamp_iso: NonEmptyString
+    pressure_kpa: FiniteFloat | None = None
+    temperature_c: FiniteFloat | None = None
 
 
 class TransitionRequest(BaseModel):
@@ -49,7 +60,7 @@ class TransitionRequest(BaseModel):
         marker_final: Маркер конца процесса (§7.6).
     """
 
-    file_token: str
+    file_token: NonEmptyString
     config: ExperimentConfigPayload
     marker_initial: MarkerPointPayload
     marker_final: MarkerPointPayload
@@ -62,22 +73,22 @@ class TransitionResult(BaseModel):
     использует их для построения чек-листа «от §7.3 до §7.16».
     """
 
-    M_s_kg: float
-    M_g_kg: float
-    P_ini_Pa: float
-    P_fin_Pa: float
-    T_ini_K: float
-    T_fin_K: float
-    delta_P_Pa: float
-    delta_T_K: float
-    density_solution_kg_m3: float
-    molar_mass_gas_kg_mol: float
-    molar_mass_solution_kg_mol: float
-    V_s_m3: float
-    V_g_m3: float
-    delta_m_kg: float
-    K_coef: float
-    m_h_kg: float
-    K_g_percent: float
-    K_s_percent: float
+    M_s_kg: FiniteFloat
+    M_g_kg: FiniteFloat
+    P_ini_Pa: FiniteFloat
+    P_fin_Pa: FiniteFloat
+    T_ini_K: FiniteFloat
+    T_fin_K: FiniteFloat
+    delta_P_Pa: FiniteFloat
+    delta_T_K: FiniteFloat
+    density_solution_kg_m3: FiniteFloat
+    molar_mass_gas_kg_mol: FiniteFloat
+    molar_mass_solution_kg_mol: FiniteFloat
+    V_s_m3: FiniteFloat
+    V_g_m3: FiniteFloat
+    delta_m_kg: FiniteFloat
+    K_coef: FiniteFloat
+    m_h_kg: FiniteFloat
+    K_g_percent: FiniteFloat
+    K_s_percent: FiniteFloat
     warnings: list[str] = Field(default_factory=list)

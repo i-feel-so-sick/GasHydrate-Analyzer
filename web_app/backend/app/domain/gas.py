@@ -9,6 +9,7 @@
 
 from __future__ import annotations
 
+import math
 from abc import ABC
 from abc import abstractmethod
 from dataclasses import dataclass
@@ -98,6 +99,23 @@ class PureGas(Gas):
     hydrate_structure: HydrateStructure | None = None
     default_stoichiometric_number_value: float | None = None
 
+    def __post_init__(self) -> None:
+        if not self.label_value.strip():
+            raise ValidationError("Название газа не может быть пустым")
+        if not math.isfinite(self.molar_mass_value) or self.molar_mass_value <= 0:
+            raise ValidationError(
+                "Молярная масса газа должна быть конечной и положительной, "
+                f"получено {self.molar_mass_value}"
+            )
+        if self.default_stoichiometric_number_value is not None and (
+            not math.isfinite(self.default_stoichiometric_number_value)
+            or self.default_stoichiometric_number_value <= 0
+        ):
+            raise ValidationError(
+                "Стехиометрическое число газа должно быть конечным и "
+                f"положительным, получено {self.default_stoichiometric_number_value}"
+            )
+
     @property
     def key(self) -> str:
         return self.key_value.value
@@ -150,10 +168,12 @@ class GasMixture(Gas):
     fraction_a: float = 0.5
 
     def __post_init__(self) -> None:
-        if not 0.0 <= self.fraction_a <= 1.0:
+        if not math.isfinite(self.fraction_a) or not 0.0 <= self.fraction_a <= 1.0:
             raise ValidationError(
                 f"Молярная доля первого компонента должна быть в [0, 1], получено {self.fraction_a}"
             )
+        if not self.label_value.strip():
+            raise ValidationError("Название газовой смеси не может быть пустым")
 
     @property
     def key(self) -> str:

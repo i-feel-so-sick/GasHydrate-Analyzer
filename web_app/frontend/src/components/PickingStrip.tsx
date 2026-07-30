@@ -1,41 +1,138 @@
+import { useEffect, useMemo, useRef, useState } from "react";
+import type { KeyboardEvent } from "react";
 import type { Markers, PickingMode } from "../lib/types";
+import {
+  formatHour,
+  formatTimestamp,
+  markerHour,
+  nearestHourIndex,
+  parseHour,
+  type MarkerKind,
+} from "../picking";
 
 type Props = {
   markers: Markers;
   pickingMode: PickingMode;
+  timestampsIso?: string[];
+  hours?: number[];
   onSetPickingMode: (mode: PickingMode) => void;
+  onSetMarker: (kind: "ini" | "fin", timestampIso: string) => void;
   onResetMarker: (kind: "ini" | "fin") => void;
   onResetAll: () => void;
   disabled?: boolean;
 };
 
-function formatTimestamp(iso: string | null): string {
-  if (!iso) return "—";
-  const d = new Date(iso);
-  if (Number.isNaN(d.getTime())) return iso;
-  const hh = String(d.getHours()).padStart(2, "0");
-  const mm = String(d.getMinutes()).padStart(2, "0");
-  const ss = String(d.getSeconds()).padStart(2, "0");
-  return `${hh}:${mm}:${ss}`;
-}
-
 /**
  * Strip above charts: pick start/end timestamps, see what's set, reset.
- * Active picking mode is highlighted; click on chart snaps to nearest row.
+ * Active picking mode is highlighted; click or manual hour input snaps to nearest row.
  */
 export function PickingStrip({
   markers,
   pickingMode,
+  timestampsIso = [],
+  hours = [],
   onSetPickingMode,
+  onSetMarker,
   onResetMarker,
   onResetAll,
   disabled,
 }: Props) {
   const isPickingIni = pickingMode === "ini";
   const isPickingFin = pickingMode === "fin";
+  const [draftHours, setDraftHours] = useState({ ini: "", fin: "" });
+  const [manualError, setManualError] = useState("");
+  const skipNextBlur = useRef({ ini: false, fin: false });
+  const hourRange = useMemo(() => {
+    let min = Number.POSITIVE_INFINITY;
+    let max = Number.NEGATIVE_INFINITY;
+    for (const hour of hours) {
+      if (!Number.isFinite(hour)) continue;
+      min = Math.min(min, hour);
+      max = Math.max(max, hour);
+    }
+    return Number.isFinite(min) && Number.isFinite(max) ? { min, max } : null;
+  }, [hours]);
+
+  useEffect(() => {
+    setDraftHours({
+      ini: formatHour(markerHour(markers.ini, timestampsIso, hours)),
+      fin: formatHour(markerHour(markers.fin, timestampsIso, hours)),
+    });
+    setManualError("");
+  }, [hours, markers.fin, markers.ini, timestampsIso]);
 
   function toggle(mode: "ini" | "fin") {
     onSetPickingMode(pickingMode === mode ? null : mode);
+  }
+
+  function applyManualHour(kind: MarkerKind) {
+    const raw = draftHours[kind];
+    if (!raw.trim()) {
+      onResetMarker(kind);
+      setManualError("");
+      return;
+    }
+
+    const value = parseHour(raw);
+    if (value === null || Number.isNaN(value)) {
+      setManualError("Введите время числом в часах, например 60.7578.");
+      return;
+    }
+    if (!hourRange || timestampsIso.length === 0) {
+      setManualError("Нет временной шкалы. Сначала постройте графики установки.");
+      return;
+    }
+    if (value < hourRange.min || value > hourRange.max) {
+      setManualError(
+        `Введите значение от ${formatHour(hourRange.min)} до ${formatHour(hourRange.max)} ч.`,
+      );
+      return;
+    }
+
+    const idx = nearestHourIndex(value, hours);
+    const timestampIso = idx === null ? null : timestampsIso[idx];
+    if (!timestampIso || idx === null) {
+      setManualError("Не удалось сопоставить число со строкой данных.");
+      return;
+    }
+
+    onSetMarker(kind, timestampIso);
+    setDraftHours((cur) => ({ ...cur, [kind]: formatHour(hours[idx]) }));
+    setManualError("");
+  }
+
+  function resetDraft(kind: MarkerKind) {
+    setDraftHours((cur) => ({
+      ...cur,
+      [kind]: formatHour(markerHour(markers[kind], timestampsIso, hours)),
+    }));
+    setManualError("");
+  }
+
+  function handleManualKeyDown(
+    kind: MarkerKind,
+    event: KeyboardEvent<HTMLInputElement>,
+  ) {
+    if (event.key === "Enter") {
+      event.preventDefault();
+      skipNextBlur.current[kind] = true;
+      applyManualHour(kind);
+      event.currentTarget.blur();
+    }
+    if (event.key === "Escape") {
+      event.preventDefault();
+      skipNextBlur.current[kind] = true;
+      resetDraft(kind);
+      event.currentTarget.blur();
+    }
+  }
+
+  function handleManualBlur(kind: MarkerKind) {
+    if (skipNextBlur.current[kind]) {
+      skipNextBlur.current[kind] = false;
+      return;
+    }
+    applyManualHour(kind);
   }
 
   return (
@@ -98,12 +195,47 @@ export function PickingStrip({
         )}
       </div>
 
+      <div className="picking-manual" aria-label="Точный ввод отрезка">
+        {(["ini", "fin"] as const).map((kind) => (
+          <label className="picking-manual__field" key={kind}>
+            <span className="picking-manual__label">
+              {kind === "ini" ? "Начало, ч" : "Конец, ч"}
+            </span>
+            <span className="picking-manual__input-wrap">
+              <input
+                className="picking-manual__input"
+                value={draftHours[kind]}
+                placeholder="0.0000"
+                inputMode="decimal"
+                disabled={disabled}
+                onChange={(event) =>
+                  setDraftHours((cur) => ({
+                    ...cur,
+                    [kind]: event.target.value,
+                  }))
+                }
+                onBlur={() => handleManualBlur(kind)}
+                onKeyDown={(event) => handleManualKeyDown(kind, event)}
+              />
+              <span className="picking-manual__unit">ч</span>
+            </span>
+          </label>
+        ))}
+      </div>
+
       <div className="picking-strip__hint">
         {pickingMode
           ? `Кликните по графику, чтобы выбрать ${
               pickingMode === "ini" ? "начало" : "конец"
             }`
+          : hourRange
+          ? `Выберите точки на графике или введите X от ${formatHour(
+              hourRange.min,
+            )} до ${formatHour(hourRange.max)} ч`
           : "Выберите две точки на графиках для расчёта §7"}
+        {manualError && (
+          <span className="picking-strip__manual-error">{manualError}</span>
+        )}
       </div>
 
       {(markers.ini || markers.fin) && !disabled && (

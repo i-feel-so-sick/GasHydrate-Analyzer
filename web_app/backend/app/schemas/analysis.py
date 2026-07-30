@@ -10,6 +10,7 @@ from pydantic import Field
 
 from .common import ChartSpec
 from .common import DataColumnSchema
+from .common import NonEmptyString
 from .setup import PlotSettingsPayload
 from .setup import SetupPayload
 
@@ -25,7 +26,7 @@ class FileInspectionResponse(BaseModel):
         suggested_data_columns: Автоопределённые колонки данных с единицами.
     """
 
-    filename: str
+    filename: NonEmptyString
     columns: list[str]
     preview_rows: list[dict[str, Any]]
     suggested_time_column: Optional[str] = None
@@ -35,7 +36,7 @@ class FileInspectionResponse(BaseModel):
 class AnalysisResponse(BaseModel):
     """Ответ эндпоинта ``POST /api/analyze``."""
 
-    filename: str
+    filename: NonEmptyString
     metadata: dict[str, str]
     columns: list[str]
     units: dict[str, str]
@@ -62,11 +63,14 @@ class InstallationAnalysisRequest(BaseModel):
             парсера.
         column_overrides: Переопределения маппинга «роль → имя колонки» из UI.
             Ключи — строковые значения ``ChannelRole``.
+        unit_overrides: Исходные единицы каналов «роль → единица». Давление
+            нормализуется в ``0.1 бар``, температура — в ``°C``.
     """
 
-    installation: str
-    time_column: Optional[str] = None
-    column_overrides: dict[str, str] = Field(default_factory=dict)
+    installation: NonEmptyString
+    time_column: Optional[NonEmptyString] = None
+    column_overrides: dict[str, NonEmptyString] = Field(default_factory=dict)
+    unit_overrides: dict[str, NonEmptyString] = Field(default_factory=dict)
 
 
 class InstallationAnalysisResponse(BaseModel):
@@ -92,10 +96,10 @@ class InstallationAnalysisResponse(BaseModel):
         warnings: Предупреждения, сформированные сервисом.
     """
 
-    filename: str
-    installation_key: str
-    installation_label: str
-    file_token: str
+    filename: NonEmptyString
+    installation_key: NonEmptyString
+    installation_label: NonEmptyString
+    file_token: NonEmptyString
     timestamps_iso: list[str]
     hours: list[float]
     row_count: int

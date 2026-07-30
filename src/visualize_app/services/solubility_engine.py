@@ -19,6 +19,8 @@ import numpy as np
 from scipy.optimize import fsolve
 
 from visualize_app.models import ExperimentalData
+from visualize_app.utils.pressure_units import convert_pressure_value
+from visualize_app.utils.pressure_units import normalize_pressure_unit
 
 logger = logging.getLogger(__name__)
 
@@ -48,6 +50,32 @@ V_WATER_DEFAULT = 0.0001  # м³ (100 мл)
 M_WATER_DEFAULT = 0.1  # кг (100 г)
 
 
+def _finite_float(value: float, name: str) -> float:
+    """Return *value* as a finite float or raise a user-facing error."""
+    try:
+        result = float(value)
+    except (TypeError, ValueError) as exc:
+        raise ValueError(f"{name} должно быть числом") from exc
+    if not math.isfinite(result):
+        raise ValueError(f"{name} должно быть конечным числом")
+    return result
+
+
+def liters_to_cubic_meters(value_liters: float) -> float:
+    """Convert a finite volume in litres to cubic metres."""
+    return _finite_float(value_liters, "Объём") / 1000.0
+
+
+def _non_negative_int(value: int, name: str) -> int:
+    """Return a finite, non-negative integer parameter."""
+    if isinstance(value, bool):
+        raise ValueError(f"{name} должно быть целым числом")
+    numeric = _finite_float(value, name)
+    if not numeric.is_integer() or numeric < 0:
+        raise ValueError(f"{name} должно быть целым числом не меньше 0")
+    return int(numeric)
+
+
 # ---------------------------------------------------------------------------
 # Контейнер результатов
 # ---------------------------------------------------------------------------
@@ -75,16 +103,32 @@ class SolubilityResult:
 
 def n_from_berthelot(P_bar: float, T_celsius: float, V_gas: float) -> float:
     """Моли CO2 в газовой фазе по уравнению Бертло."""
+    P_bar = _finite_float(P_bar, "Давление")
+    T_celsius = _finite_float(T_celsius, "Температура")
+    V_gas = _finite_float(V_gas, "Объём газа")
+    if P_bar < 0:
+        raise ValueError("Давление не может быть отрицательным")
+    if V_gas <= 0:
+        raise ValueError("Объём газовой фазы должен быть больше 0")
+
     P = P_bar * 1e5  # бар → Па
     T = T_celsius + 273.15  # °C → К
+    if not math.isfinite(P) or not math.isfinite(T):
+        raise ValueError("Промежуточные значения давления или температуры неконечны")
+    if T <= 0:
+        raise ValueError("Температура должна быть выше абсолютного нуля")
+    if P == 0:
+        return 0.0
 
     n0 = P * V_gas / (R * T)
+    if not math.isfinite(n0) or n0 <= 0:
+        raise ValueError("Не удалось получить конечное начальное приближение")
 
     def equation(n):
-        n = float(n)
-        if n <= 0:
+        n_value = float(np.asarray(n, dtype=float).reshape(-1)[0])
+        if not math.isfinite(n_value) or n_value <= 0:
             return 1e10
-        Vm = V_gas / n
+        Vm = V_gas / n_value
         if Vm <= b_CO2:
             return 1e10
         P_calc = R * T / (Vm - b_CO2) - a_CO2 / (T * Vm**2)
@@ -92,10 +136,13 @@ def n_from_berthelot(P_bar: float, T_celsius: float, V_gas: float) -> float:
 
     try:
         sol, _info, ier, _msg = fsolve(equation, n0, full_output=True)
-        if ier != 1:
+        candidate = float(sol[0])
+        if ier != 1 or not math.isfinite(candidate) or candidate <= 0:
             return float(n0)
-        return float(sol[0])
-    except Exception:
+        if V_gas / candidate <= b_CO2:
+            return float(n0)
+        return candidate
+    except (ArithmeticError, TypeError, ValueError):
         return float(n0)
 
 
@@ -104,18 +151,34 @@ def henry_const(t_C: float) -> float:
     Константа Генри k_H(T) по трёхпараметрической формуле.
     Возвращает k_H в моль/(кг·бар).
     """
+    t_C = _finite_float(t_C, "Температура")
     T = t_C + 273.15
-    ln_H = A + B / T + C * math.log(T)
-    H = math.exp(ln_H)  # моль/(м³·Па)
+    if T <= 0:
+        raise ValueError("Температура должна быть выше абсолютного нуля")
+    try:
+        ln_H = A + B / T + C * math.log(T)
+        H = math.exp(ln_H)  # моль/(м³·Па)
+    except (OverflowError, ValueError) as exc:
+        raise ValueError("Не удалось рассчитать константу Генри") from exc
     k_H = H * 1e5 / 1000  # моль/(кг·бар)
+    if not math.isfinite(k_H) or k_H < 0:
+        raise ValueError("Не удалось рассчитать константу Генри")
     return k_H
 
 
 def calculate_max_solubility(P_bar: float, T_celsius: float, m_water: float) -> float:
     """Максимальное количество растворённого CO2 (моль) по закону Генри."""
+    P_bar = _finite_float(P_bar, "Давление")
+    m_water = _finite_float(m_water, "Масса воды")
+    if P_bar < 0:
+        raise ValueError("Давление не может быть отрицательным")
+    if m_water <= 0:
+        raise ValueError("Масса воды должна быть больше 0")
     k_H = henry_const(T_celsius)
     C_max = k_H * P_bar  # моль/кг
     n_max = C_max * m_water  # моль
+    if not math.isfinite(n_max):
+        raise ValueError("Максимальная растворимость получилась неконечной")
     return n_max
 
 
@@ -140,6 +203,17 @@ def detect_injection_events(
         min_pressure_threshold: минимальное давление (бар), ниже которого скачки игнорируются
     """
     pressures = np.asarray(pressures, dtype=float)
+    if pressures.ndim != 1:
+        raise ValueError("Давление должно быть одномерным массивом")
+    if not np.all(np.isfinite(pressures)):
+        raise ValueError("Давление содержит NaN или Inf")
+    threshold = _finite_float(threshold, "Порог подкачки")
+    min_pressure_threshold = _finite_float(min_pressure_threshold, "Минимальное давление")
+    min_time_between_injections = _non_negative_int(
+        min_time_between_injections, "Минимальный интервал между подкачками"
+    )
+    if threshold < 0 or min_pressure_threshold < 0:
+        raise ValueError("Пороги детектора подкачек не могут быть отрицательными")
     injection_indices = []
     last_injection_idx = -min_time_between_injections - 1
 
@@ -162,25 +236,54 @@ def detect_injection_events(
 
 def _to_bar(values: np.ndarray, unit: str) -> np.ndarray:
     """Конвертация массива давления в бары."""
-    unit = unit.strip().lower()
-    if unit in ("0.1 бар", "0,1 бар", "bar*10", "bar×10", "бар*10", "бар×10"):
-        return values / 10.0
-    if unit in ("бар", "bar"):
+    source_unit = str(unit).strip() or "0.1 бар"
+    normalized = normalize_pressure_unit(source_unit)
+    if not normalized:
+        raise ValueError(f"Неизвестная единица давления: {source_unit}")
+    factor = convert_pressure_value(1.0, normalized, "бар")
+    return np.asarray(values, dtype=float) * factor
+
+
+def _to_celsius(values: np.ndarray, unit: str) -> np.ndarray:
+    """Convert supported temperature units to degrees Celsius."""
+    source_unit = str(unit).strip().casefold().replace("℃", "°c").replace("℉", "°f")
+    compact_unit = "".join(
+        character for character in source_unit if character.isalnum() or character == "°"
+    )
+    values = np.asarray(values, dtype=float)
+    if compact_unit in {
+        "",
+        "°c",
+        "°с",
+        "c",
+        "с",
+        "degc",
+        "градc",
+        "градс",
+        "градусc",
+        "градусс",
+        "celsius",
+        "цельсий",
+        "цельсия",
+    }:
         return values
-    if unit in ("кпа", "kpa", ""):
-        return values / 100.0
-    if unit in ("мпа", "mpa"):
-        return values * 10.0
-    if unit in ("па", "pa"):
-        return values / 1e5
-    if unit in ("атм", "atm"):
-        return values * 1.01325
-    if unit in ("psi",):
-        return values * 0.0689476
-    if unit in ("мм рт. ст.", "mmhg"):
-        return values / 750.062
-    logger.warning("Неизвестная единица давления '%s', принимаю 0.1 бар", unit)
-    return values / 10.0
+    if compact_unit in {"k", "°k", "к", "°к", "kelvin", "кельвин"}:
+        return values - 273.15
+    if compact_unit in {
+        "°f",
+        "°ф",
+        "f",
+        "ф",
+        "degf",
+        "градf",
+        "градф",
+        "градусf",
+        "градусф",
+        "fahrenheit",
+        "фаренгейт",
+    }:
+        return (values - 32.0) * (5.0 / 9.0)
+    raise ValueError(f"Неизвестная единица температуры: {unit}")
 
 
 # ---------------------------------------------------------------------------
@@ -196,6 +299,7 @@ def analyze_solubility(
     V_total: float = V_TOTAL_DEFAULT,
     V_water: float = V_WATER_DEFAULT,
     m_water: float = M_WATER_DEFAULT,
+    pressure_coefficient: float = 1.0,
 ) -> SolubilityResult:
     """
     Полный расчёт растворимости CO2 из экспериментальных данных.
@@ -210,42 +314,93 @@ def analyze_solubility(
         min_pressure_threshold: минимальное давление (бар) для детектирования подкачек.
             0.0 = автоматически (10% от медианного давления).
     """
-    # Находим колонки давления и температуры жидкости
-    pressure_col = None
-    liquid_col = None
-    for name in data.series:
-        low = name.lower()
-        if any(k in low for k in ("давлен", "pressure")):
-            pressure_col = name
-        if any(k in low for k in ("жидк", "liquid")):
-            liquid_col = name
+    V_total = _finite_float(V_total, "Общий объём")
+    V_water = _finite_float(V_water, "Объём воды")
+    m_water = _finite_float(m_water, "Масса воды")
+    pressure_coefficient = _finite_float(pressure_coefficient, "Коэффициент давления")
+    if V_total <= 0 or V_water <= 0 or m_water <= 0:
+        raise ValueError("Объёмы и масса воды должны быть больше 0")
+    if V_water >= V_total:
+        raise ValueError("Объём воды должен быть меньше общего объёма")
+    if pressure_coefficient <= 0:
+        raise ValueError("Коэффициент давления должен быть больше 0")
 
-    if pressure_col is None:
-        raise ValueError("Колонка давления не найдена в данных")
-    if liquid_col is None:
-        raise ValueError("Колонка температуры жидкости не найдена в данных")
+    # Resolve scientific channels deterministically.  Silently taking the
+    # last matching signal makes the result depend on column order when a file
+    # contains several pressure sensors or several liquid probes.
+    pressure_col = _resolve_measurement_column(
+        data,
+        label="давления",
+        exact_names={"давление", "pressure"},
+        name_token_groups=(("давлен",), ("pressure",)),
+    )
+    liquid_col = _resolve_measurement_column(
+        data,
+        label="температуры жидкости",
+        exact_names={
+            "температуражидкости",
+            "liquidtemperature",
+            "температураводы",
+            "watertemperature",
+        },
+        name_token_groups=(
+            ("температур", "жидк"),
+            ("температур", "вод"),
+            ("temperature", "liquid"),
+            ("temp", "liquid"),
+            ("temperature", "water"),
+            ("temp", "water"),
+        ),
+    )
 
-    time_hours = np.asarray(data.hours, dtype=float)
-    raw_pressure = np.asarray(data.series[pressure_col], dtype=float)
-    temperature_c = np.asarray(data.series[liquid_col], dtype=float)
+    try:
+        time_hours = np.asarray(data.hours, dtype=float)
+        raw_pressure = np.asarray(data.series[pressure_col], dtype=float)
+        raw_temperature = np.asarray(data.series[liquid_col], dtype=float)
+    except (TypeError, ValueError) as exc:
+        raise ValueError("Давление, температура и время должны быть числами") from exc
+
+    if any(array.ndim != 1 for array in (time_hours, raw_pressure, raw_temperature)):
+        raise ValueError("Данные для расчёта растворимости должны быть одномерными")
+    if len(time_hours) == 0:
+        raise ValueError("Нет данных для расчёта растворимости")
 
     # Конвертация давления в бары
-    pressure_unit = data.units.get(pressure_col, "0.1 бар")
-    pressure_bar = _to_bar(raw_pressure, pressure_unit)
+    pressure_unit = data.units.get(pressure_col, "") or "0.1 бар"
+    pressure_bar = _to_bar(raw_pressure * pressure_coefficient, pressure_unit)
+    temperature_unit = data.units.get(liquid_col, "") or "°C"
+    temperature_c = _to_celsius(raw_temperature, temperature_unit)
 
-    # Фильтрация аномальных точек (P ≤ 0 — выбросы/артефакты датчика)
-    valid_mask = pressure_bar > 0.0
+    # Фильтрация аномальных и нефизичных точек.
+    finite_mask = np.isfinite(time_hours) & np.isfinite(pressure_bar) & np.isfinite(temperature_c)
+    valid_mask = finite_mask & (pressure_bar > 0.0) & (temperature_c > -273.15)
     n_total = len(pressure_bar)
     n_valid = int(valid_mask.sum())
     if n_valid < n_total:
         logger.warning(
-            "Отфильтровано %d аномальных точек с P ≤ 0 бар из %d",
+            "Отфильтровано %d некорректных точек из %d",
             n_total - n_valid,
             n_total,
         )
         time_hours = time_hours[valid_mask]
         pressure_bar = pressure_bar[valid_mask]
         temperature_c = temperature_c[valid_mask]
+
+    if n_valid == 0:
+        raise ValueError(
+            "Нет корректных точек: нужны конечные время/температура, "
+            "давление > 0 и температура выше абсолютного нуля"
+        )
+
+    # Calculations and injection detection require chronological, unique
+    # samples. The file parser already guarantees this; keeping the invariant
+    # here also protects programmatic callers that construct ExperimentalData.
+    order = np.argsort(time_hours, kind="stable")
+    time_hours = time_hours[order]
+    pressure_bar = pressure_bar[order]
+    temperature_c = temperature_c[order]
+    if len(time_hours) > 1 and bool(np.any(np.diff(time_hours) == 0.0)):
+        raise ValueError("Время измерений не должно содержать дубликаты")
 
     logger.info(
         "Растворимость: колонка '%s' (единица='%s'), диапазон %.2f–%.2f бар; T %.1f–%.1f °C",
@@ -271,8 +426,14 @@ def analyze_solubility(
     for i in range(n):
         P = float(pressure_bar[i])
         T = float(temperature_c[i])
-        gas_mol[i] = calculate_gas_phase_moles(P, T, V_gas)
-        max_dissolved[i] = calculate_max_solubility(P, T, m_water)
+        try:
+            gas_mol[i] = calculate_gas_phase_moles(P, T, V_gas)
+            max_dissolved[i] = calculate_max_solubility(P, T, m_water)
+        except (ArithmeticError, ValueError) as exc:
+            raise ValueError(f"Ошибка физического расчёта в точке {i}: {exc}") from exc
+
+        if not math.isfinite(gas_mol[i]) or not math.isfinite(max_dissolved[i]):
+            raise ValueError(f"Расчёт дал неконечный результат в точке {i}")
 
     # Детектируем подкачки
     injection_indices = detect_injection_events(
@@ -299,7 +460,8 @@ def analyze_solubility(
                 n_dissolved_prev = dissolved[i - 1]
                 n_total_prev = total[i - 1]
 
-                max_dissolution = min(n_gas_prev, max_dissolved[i] - n_dissolved_prev)
+                available_capacity = max(0.0, max_dissolved[i] - n_dissolved_prev)
+                max_dissolution = min(n_gas_prev, available_capacity)
                 n_gas_without_injection = n_gas_prev - max_dissolution
                 n_added = max(0.0, gas_mol[i] - n_gas_without_injection)
 
@@ -338,6 +500,50 @@ def analyze_solubility(
     )
 
 
+def _normalized_channel_name(value: str) -> str:
+    """Normalize a column label for exact scientific-role matching."""
+    return "".join(character for character in value.casefold() if character.isalnum())
+
+
+def _resolve_measurement_column(
+    data: ExperimentalData,
+    *,
+    label: str,
+    exact_names: set[str],
+    name_token_groups: tuple[tuple[str, ...], ...],
+) -> str:
+    """Return one unambiguous measurement column or raise a clear error."""
+    normalized_token_groups = tuple(
+        tuple(_normalized_channel_name(token) for token in group) for group in name_token_groups
+    )
+    normalized_exact_names = {_normalized_channel_name(name) for name in exact_names}
+    candidates = []
+    for name in data.series:
+        normalized_name = _normalized_channel_name(name)
+        if any(
+            all(token in normalized_name for token in group) for group in normalized_token_groups
+        ):
+            candidates.append(name)
+    if not candidates:
+        raise ValueError(f"Колонка {label} не найдена в данных")
+
+    exact_matches = [
+        name for name in candidates if _normalized_channel_name(name) in normalized_exact_names
+    ]
+    if len(exact_matches) == 1:
+        return exact_matches[0]
+    if len(candidates) == 1:
+        return candidates[0]
+
+    ambiguous = exact_matches if exact_matches else candidates
+    preview = ", ".join(ambiguous[:5])
+    tail = "…" if len(ambiguous) > 5 else ""
+    raise ValueError(
+        f"Неоднозначно задана колонка {label}: {preview}{tail}. "
+        "Оставьте один подходящий канал или задайте ему стандартное имя."
+    )
+
+
 __all__ = [
     "SolubilityResult",
     "analyze_solubility",
@@ -349,4 +555,5 @@ __all__ = [
     "V_TOTAL_DEFAULT",
     "V_WATER_DEFAULT",
     "M_WATER_DEFAULT",
+    "liters_to_cubic_meters",
 ]

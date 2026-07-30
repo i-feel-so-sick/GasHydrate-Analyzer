@@ -12,6 +12,7 @@ timestamp-ов.
 
 from __future__ import annotations
 
+import math
 from abc import ABC
 from abc import abstractmethod
 from dataclasses import dataclass
@@ -38,6 +39,10 @@ class ParsedSeries:
     unit: str
     values: tuple[float, ...]
 
+    def __post_init__(self) -> None:
+        if any(not math.isfinite(value) for value in self.values):
+            raise ValueError(f"Серия '{self.column}' содержит NaN или бесконечность")
+
 
 @dataclass(frozen=True)
 class ParsedDataset:
@@ -55,6 +60,22 @@ class ParsedDataset:
     hours: tuple[float, ...]
     series: dict[ChannelRole, ParsedSeries] = field(default_factory=dict)
     metadata: dict[str, str] = field(default_factory=dict)
+
+    def __post_init__(self) -> None:
+        size = len(self.hours)
+        if len(self.timestamps_iso) != size:
+            raise ValueError("Число timestamp-ов не совпадает с длиной временной оси")
+        if len(set(self.timestamps_iso)) != size:
+            raise ValueError("В датасете есть повторяющиеся timestamp-ы")
+        if any(not math.isfinite(hour) for hour in self.hours):
+            raise ValueError("Временная ось содержит NaN или бесконечность")
+        if any(current <= previous for previous, current in zip(self.hours, self.hours[1:])):
+            raise ValueError("Временная ось должна строго возрастать")
+        for parsed_series in self.series.values():
+            if len(parsed_series.values) != size:
+                raise ValueError(
+                    f"Длина серии '{parsed_series.column}' не совпадает с временной осью"
+                )
 
     @property
     def size(self) -> int:
@@ -100,6 +121,7 @@ class DataParser(ABC):
         profile: ChannelProfile,
         column_overrides: dict[ChannelRole, str] | None = None,
         time_column: str | None = None,
+        unit_overrides: dict[ChannelRole, str] | None = None,
     ) -> ParsedDataset:
         """Распарсить файл в соответствии с профилем каналов.
 
@@ -110,6 +132,8 @@ class DataParser(ABC):
                 переопределяющий дефолты профиля (пользовательские настройки в UI).
             time_column: Имя колонки времени. Если ``None`` — используется
                 имя из ``DEFAULT_TIME_COLUMN``.
+            unit_overrides: Единицы исходных каналов. Парсер нормализует
+                давление в ``0.1 бар``, а температуру в ``°C``.
 
         Returns:
             :class:`ParsedDataset` с данными, проиндексированными по ролям.

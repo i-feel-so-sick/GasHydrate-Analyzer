@@ -67,22 +67,46 @@ class AppState:
 
     def clear_data(self):
         """Clear all data and reset state."""
+        self.close_figures()
         self.current_data = None
         self.current_file_path = None
-        self.figures.clear()
         self.current_plot = ""
         self.plot_order = []
         self.time_filter = None
         self.signal_downsample_factor = 1
-        self.solubility_figures.clear()
         self.sol_plot_order = []
         self.current_sol_plot = ""
         logger.info("Application state cleared")
 
+    def close_figures(self):
+        """Close every figure owned by the application state."""
+        import matplotlib.pyplot as plt
+
+        seen: set[int] = set()
+        for figure in (*self.figures.values(), *self.solubility_figures.values()):
+            figure_id = id(figure)
+            if figure_id in seen:
+                continue
+            seen.add(figure_id)
+            plt.close(figure)
+        self.figures.clear()
+        self.solubility_figures.clear()
+
     def load_data(self, data: ExperimentalData, file_path: Path):
         """Load new data."""
+        # Figures, selections and display filters belong to the previous
+        # dataset. Keeping any of them makes the UI capable of showing an old
+        # chart next to metadata from the newly loaded file when regeneration
+        # fails part-way through.
+        self.close_figures()
         self.current_data = data
         self.current_file_path = file_path
+        self.current_plot = ""
+        self.plot_order = []
+        self.time_filter = None
+        self.signal_downsample_factor = 1
+        self.sol_plot_order = []
+        self.current_sol_plot = ""
         logger.info(f"Data loaded: {file_path.name}")
 
     def set_plot_settings(self, settings: PlotSettings):

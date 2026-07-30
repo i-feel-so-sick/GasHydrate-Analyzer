@@ -22,12 +22,21 @@ from app.domain.channel import ChannelRole
 from app.domain.errors import NotFoundError
 from app.domain.errors import ValidationError
 from app.infrastructure.file_cache import FileCache
+from app.infrastructure.file_cache import FileCacheError
 from app.infrastructure.file_cache import get_file_cache
+from app.infrastructure.uploads import UploadTooLargeError
+from app.infrastructure.uploads import UploadValidationError
+from app.infrastructure.uploads import read_upload_limited
+from app.infrastructure.uploads import safe_display_filename
+from app.infrastructure.uploads import validated_upload_suffix
 from app.schemas.analysis import InstallationAnalysisRequest
 from app.schemas.analysis import InstallationAnalysisResponse
 from app.services.analysis_service import InstallationAnalysisService
 from app.services.analysis_service import get_analysis_service
 from app.services.parsing.excel_parser import ExcelParseError
+from app.services.parsing.table_reader import CSV_SUFFIXES
+from app.services.parsing.table_reader import EXCEL_SUFFIXES
+from app.services.transition_snapshot import TransitionSnapshot
 
 router = APIRouter(prefix="/api/installations", tags=["installations"])
 
@@ -35,7 +44,7 @@ logger = logging.getLogger(__name__)
 
 
 @router.post("/analyze", response_model=InstallationAnalysisResponse)
-async def analyze_installation(
+def analyze_installation(
     file: UploadFile = File(...),
     request: str = Form(...),
 ) -> InstallationAnalysisResponse:
@@ -62,50 +71,70 @@ async def analyze_installation(
             detail=f"Некорректные параметры анализа: {exc}",
         ) from exc
 
-    content = await file.read()
-    if not content:
-        raise HTTPException(status_code=400, detail="Файл пустой")
+    try:
+        suffix = validated_upload_suffix(
+            file.filename,
+            supported_suffixes=EXCEL_SUFFIXES | CSV_SUFFIXES,
+        )
+        content = read_upload_limited(file)
+    except UploadTooLargeError as exc:
+        raise HTTPException(status_code=413, detail=str(exc)) from exc
+    except UploadValidationError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
 
     try:
         column_overrides = _parse_column_overrides(payload.column_overrides)
+        unit_overrides = _parse_unit_overrides(payload.unit_overrides)
     except ValidationError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
 
     cache: FileCache = get_file_cache()
-    original_name = file.filename or "dataset.xlsx"
-    file_token = cache.put(
-        content,
-        original_name=original_name,
-        installation_key=payload.installation,
-        metadata={
-            "time_column": payload.time_column or "",
-            "column_overrides_json": json.dumps(payload.column_overrides, ensure_ascii=False),
-        },
-    )
-
+    original_name = safe_display_filename(file.filename, suffix)
     try:
-        entry = cache.get(file_token)
-        service: InstallationAnalysisService = get_analysis_service()
-
-        result = service.analyze(
+        with cache.put_and_checkout(
+            content,
+            original_name=original_name,
             installation_key=payload.installation,
-            file_path=entry.path,
-            column_overrides=column_overrides,
-            time_column=payload.time_column,
-        )
+            metadata={
+                "time_column": payload.time_column or "",
+                "column_overrides_json": json.dumps(
+                    payload.column_overrides,
+                    ensure_ascii=False,
+                ),
+                "unit_overrides_json": json.dumps(
+                    payload.unit_overrides,
+                    ensure_ascii=False,
+                ),
+            },
+        ) as (file_token, entry):
+            service: InstallationAnalysisService = get_analysis_service()
+
+            result = service.analyze(
+                installation_key=payload.installation,
+                file_path=entry.path,
+                column_overrides=column_overrides,
+                time_column=payload.time_column,
+                unit_overrides=unit_overrides,
+            )
+            cache.set_transition_snapshot(
+                file_token,
+                TransitionSnapshot.from_dataset(result.dataset),
+            )
     except NotFoundError as exc:
-        cache.forget(file_token)
         raise HTTPException(status_code=404, detail=str(exc)) from exc
     except ValidationError as exc:
-        cache.forget(file_token)
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     except ExcelParseError as exc:
-        cache.forget(file_token)
         raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except FileCacheError as exc:
+        raise HTTPException(
+            status_code=503,
+            detail=str(exc),
+            headers={"Retry-After": "5"},
+        ) from exc
     except Exception as exc:  # pragma: no cover — безопасная «стена»
-        cache.forget(file_token)
         logger.exception("Непредвиденная ошибка анализа установки")
-        raise HTTPException(status_code=500, detail=f"Ошибка анализа: {exc}") from exc
+        raise HTTPException(status_code=500, detail="Внутренняя ошибка анализа") from exc
 
     logger.info(
         "Проанализирован файл %s под установку %s: %d строк, %d графиков",
@@ -114,6 +143,8 @@ async def analyze_installation(
         result.dataset.size,
         len(result.charts),
     )
+    public_metadata = dict(result.dataset.metadata)
+    public_metadata.pop("file_path", None)
 
     return InstallationAnalysisResponse(
         filename=original_name,
@@ -124,8 +155,8 @@ async def analyze_installation(
         hours=list(result.dataset.hours),
         row_count=result.dataset.size,
         charts=result.charts,
-        metadata=dict(result.dataset.metadata),
-        warnings=[],
+        metadata=public_metadata,
+        warnings=list(result.warnings),
     )
 
 
@@ -143,6 +174,21 @@ def _parse_column_overrides(
     Raises:
         ValidationError: Если встречен неизвестный ключ роли.
     """
+    return _parse_role_overrides(raw, field_name="column_overrides")
+
+
+def _parse_unit_overrides(
+    raw: dict[str, str],
+) -> dict[ChannelRole, str] | None:
+    """Преобразовать строковые ключи единиц измерения в ``ChannelRole``."""
+    return _parse_role_overrides(raw, field_name="unit_overrides")
+
+
+def _parse_role_overrides(
+    raw: dict[str, str],
+    *,
+    field_name: str,
+) -> dict[ChannelRole, str] | None:
     if not raw:
         return None
     parsed: dict[ChannelRole, str] = {}
@@ -150,8 +196,11 @@ def _parse_column_overrides(
         try:
             role = ChannelRole(key)
         except ValueError as exc:
-            raise ValidationError(f"Неизвестная роль канала в column_overrides: '{key}'") from exc
-        parsed[role] = value
+            raise ValidationError(f"Неизвестная роль канала в {field_name}: '{key}'") from exc
+        normalized = value.strip()
+        if not normalized:
+            raise ValidationError(f"Пустое значение для роли '{key}' в {field_name}")
+        parsed[role] = normalized
     return parsed
 
 

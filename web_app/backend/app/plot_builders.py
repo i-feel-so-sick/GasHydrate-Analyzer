@@ -10,6 +10,7 @@ from visualize_app.utils.setup_config import SetupConfig
 
 from .schemas import ChartSpec
 from .schemas import PlotSettingsPayload
+from .schemas.common import looks_like_pressure_column
 
 PlotlyDict = dict[str, Any]
 
@@ -23,6 +24,19 @@ PALETTE = [
     "#06b6d4",
     "#84cc16",
 ]
+
+PLOTLY_MARKER_SYMBOLS = {
+    "o": "circle",
+    "s": "square",
+    "^": "triangle-up",
+    "D": "diamond",
+    "v": "triangle-down",
+    "<": "triangle-left",
+    ">": "triangle-right",
+    "p": "pentagon",
+    "h": "hexagon",
+    "*": "star",
+}
 
 
 def build_setup(payload) -> SetupConfig:
@@ -44,9 +58,8 @@ def convert_pressure_for_display(
 ) -> ExperimentalData:
     pressure_columns = []
     for column in data.series.keys():
-        low = column.strip().lower()
         configured_unit = _get_pressure_source_unit(column, data, setup)
-        if low in {"давление", "pressure"} or configured_unit:
+        if looks_like_pressure_column(column) or configured_unit:
             pressure_columns.append(column)
 
     if not pressure_columns:
@@ -83,13 +96,64 @@ def convert_pressure_for_display(
 
 
 def downsample_data(data: ExperimentalData, factor: int) -> ExperimentalData:
+    """Apply factor-based thinning without discarding narrow extrema."""
     factor = max(1, int(factor))
-    if factor == 1:
+    if factor == 1 or not data.hours:
         return data
 
-    indices = list(range(0, len(data.hours), factor))
-    if indices[-1] != len(data.hours) - 1:
-        indices.append(len(data.hours) - 1)
+    series_count = max(1, len(data.series))
+    minimum_extrema_budget = 2 + 2 * series_count
+    target_points = max(
+        minimum_extrema_budget,
+        (len(data.hours) + factor - 1) // factor,
+    )
+    return limit_data_points(data, target_points)
+
+
+def limit_data_points(data: ExperimentalData, max_points: int) -> ExperimentalData:
+    """Limit a dataset while preserving synchronized local extrema.
+
+    Each time bucket contributes the minimum and maximum of every series.  The
+    union of their indices is then used for all traces, so narrow pressure
+    spikes survive and overlaid charts remain aligned.  The bucket count is
+    derived from both the point budget and number of series.
+    """
+    max_points = int(max_points)
+    source_size = len(data.hours)
+    if source_size <= max_points:
+        return data
+
+    values_by_series = list(data.series.values())
+    series_count = len(values_by_series)
+    minimum_budget = 2 + 2 * series_count
+    if series_count == 0:
+        raise ValueError("Нельзя проредить набор без временных рядов")
+    if max_points < minimum_budget:
+        raise ValueError(
+            "Лимит точек графика недостаточен для сохранения экстремумов "
+            f"{series_count} сигналов: требуется не менее {minimum_budget}"
+        )
+
+    last_index = source_size - 1
+    interior_size = source_size - 2
+    bucket_count = max(1, (max_points - 2) // (2 * series_count))
+    selected_indices = {0, last_index}
+    for bucket in range(bucket_count):
+        start = 1 + bucket * interior_size // bucket_count
+        stop = 1 + (bucket + 1) * interior_size // bucket_count
+        if stop <= start:
+            continue
+        for values in values_by_series:
+            minimum = start
+            maximum = start
+            for index in range(start + 1, stop):
+                if values[index] < values[minimum]:
+                    minimum = index
+                if values[index] > values[maximum]:
+                    maximum = index
+            selected_indices.add(minimum)
+            selected_indices.add(maximum)
+    indices = sorted(selected_indices)
 
     return ExperimentalData(
         hours=[data.hours[index] for index in indices],
@@ -105,6 +169,7 @@ def build_data_charts(
 ) -> list[ChartSpec]:
     charts: list[ChartSpec] = []
     x_values = list(data.hours)
+    marker_symbol = PLOTLY_MARKER_SYMBOLS.get(settings.marker_style, "circle")
 
     for index, (column, values) in enumerate(data.series.items()):
         unit = data.units.get(column, "").strip()
@@ -124,8 +189,12 @@ def build_data_charts(
                         "y": list(values),
                         "line": {"width": settings.line_width, "color": color},
                         "opacity": settings.line_alpha,
-                        "marker": {"size": settings.marker_size, "color": color},
-                        "hovertemplate": f"<b>{column}</b><br>Время: %{{x:.3f}} ч<br>Значение: %{{y:.5g}}<extra></extra>",
+                        "marker": {
+                            "size": settings.marker_size,
+                            "color": color,
+                            "symbol": marker_symbol,
+                        },
+                        "hovertemplate": f"<b>{column}</b><br>Значение: %{{y:.5g}}<extra></extra>",
                     }
                 ],
                 layout=_base_layout(
@@ -169,7 +238,7 @@ def build_solubility_charts(result: SolubilityResult) -> list[ChartSpec]:
                 "x": time_values,
                 "y": result.pressure_bar.tolist(),
                 "line": {"width": 2.5, "color": "#3b82f6"},
-                "hovertemplate": "<b>Давление</b><br>Время: %{x:.3f} ч<br>%{y:.4f} бар<extra></extra>",
+                "hovertemplate": "<b>Давление</b><br>Значение: %{y:.4f} бар<extra></extra>",
             },
             {
                 "type": "scattergl",
@@ -183,7 +252,7 @@ def build_solubility_charts(result: SolubilityResult) -> list[ChartSpec]:
                     "symbol": "triangle-up",
                     "line": {"width": 1.5, "color": "#7f1d1d"},
                 },
-                "hovertemplate": "<b>Подкачка</b><br>Время: %{x:.3f} ч<br>%{y:.4f} бар<extra></extra>",
+                "hovertemplate": "<b>Подкачка</b><br>Значение: %{y:.4f} бар<extra></extra>",
             },
         ],
         layout=_base_layout(
@@ -207,7 +276,7 @@ def build_solubility_charts(result: SolubilityResult) -> list[ChartSpec]:
                 "line": {"width": 2.5, "color": "#0f172a"},
                 "fill": "tozeroy",
                 "fillcolor": "rgba(59, 130, 246, 0.16)",
-                "hovertemplate": "<b>CO₂</b><br>Время: %{x:.3f} ч<br>%{y:.5f} моль<extra></extra>",
+                "hovertemplate": "<b>CO₂</b><br>Значение: %{y:.5f} моль<extra></extra>",
             }
         ],
         layout=_base_layout(
@@ -231,7 +300,7 @@ def build_solubility_charts(result: SolubilityResult) -> list[ChartSpec]:
                 "line": {"width": 2.5, "color": "#06b6d4"},
                 "fill": "tozeroy",
                 "fillcolor": "rgba(34, 211, 238, 0.18)",
-                "hovertemplate": "<b>Насыщение</b><br>Время: %{x:.3f} ч<br>%{y:.3f}%<extra></extra>",
+                "hovertemplate": "<b>Насыщение</b><br>Значение: %{y:.3f}%<extra></extra>",
             },
             {
                 "type": "scatter",
@@ -292,6 +361,7 @@ def _base_layout(
         "margin": {"l": 70, "r": 28, "t": 56, "b": 56},
         "xaxis": {
             "title": "Время (ч)",
+            "unifiedhovertitle": {"text": "Время: %{x:.3f} ч"},
             "showgrid": show_grid,
             "gridcolor": f"rgba(148, 163, 184, {grid_alpha})",
             "zeroline": False,
@@ -321,17 +391,31 @@ def _base_layout(
 
 
 def _get_pressure_source_unit(column: str, data: ExperimentalData, setup: SetupConfig) -> str:
-    parsed_unit = normalize_pressure_unit(data.units.get(column, ""))
+    raw_parsed_unit = str(data.units.get(column, "")).strip()
+    parsed_unit = normalize_pressure_unit(raw_parsed_unit)
     if parsed_unit:
         return parsed_unit
+    if raw_parsed_unit and looks_like_pressure_column(column):
+        raise ValueError(f"Неизвестная единица давления '{raw_parsed_unit}' для колонки '{column}'")
 
     for item in setup.data_columns:
         configured_column = str(item.get("column", "")).strip()
         if configured_column != column:
             continue
-        configured_unit = normalize_pressure_unit(item.get("unit", ""))
+        raw_configured_unit = str(item.get("unit", "")).strip()
+        configured_unit = normalize_pressure_unit(raw_configured_unit)
         if configured_unit:
             return configured_unit
-        return ""
+        if raw_configured_unit and looks_like_pressure_column(column):
+            raise ValueError(
+                f"Неизвестная единица давления '{raw_configured_unit}' для колонки '{column}'"
+            )
+        return (
+            normalize_pressure_unit(setup.pressure_unit)
+            if looks_like_pressure_column(column)
+            else ""
+        )
 
-    return normalize_pressure_unit(setup.pressure_unit)
+    if looks_like_pressure_column(column):
+        return normalize_pressure_unit(setup.pressure_unit)
+    return ""

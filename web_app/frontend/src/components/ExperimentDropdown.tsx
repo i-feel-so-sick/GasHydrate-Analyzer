@@ -1,14 +1,28 @@
 import type { ExperimentConfig, ReferenceResponse } from "../lib/types";
 
+const PRESSURE_UNIT_OPTIONS = [
+  "0.1 бар",
+  "бар",
+  "кПа",
+  "МПа",
+  "Па",
+  "атм",
+  "psi",
+  "мм рт. ст.",
+];
+const TEMPERATURE_UNIT_OPTIONS = ["°C", "K", "°F"];
+
 type Props = {
   reference: ReferenceResponse | null;
   config: ExperimentConfig;
   columns: string[];
   timeColumn: string | null;
   columnOverrides: Record<string, string>;
+  unitOverrides: Record<string, string>;
   onChange: (patch: Partial<ExperimentConfig>) => void;
   onTimeColumnChange: (value: string | null) => void;
   onColumnOverrideChange: (next: Record<string, string>) => void;
+  onUnitOverrideChange: (next: Record<string, string>) => void;
 };
 
 /** Cascading config form for ТЗ §1–§7: installation, gas, solution, masses. */
@@ -18,9 +32,11 @@ export function ExperimentDropdown({
   columns,
   timeColumn,
   columnOverrides,
+  unitOverrides,
   onChange,
   onTimeColumnChange,
   onColumnOverrideChange,
+  onUnitOverrideChange,
 }: Props) {
   if (!reference) {
     return (
@@ -80,9 +96,66 @@ export function ExperimentDropdown({
 
   function handleColumnOverride(role: string, value: string) {
     const next = { ...columnOverrides };
-    if (value) next[role] = value;
-    else delete next[role];
+    if (value) {
+      // Treat assigning a physical column as moving it to this role.  This is
+      // also a defensive guard for keyboard/programmatic changes around the
+      // disabled options below.
+      for (const [otherRole, column] of Object.entries(next)) {
+        if (otherRole !== role && column === value) delete next[otherRole];
+      }
+      next[role] = value;
+    } else delete next[role];
     onColumnOverrideChange(next);
+  }
+
+  function handleTimeColumn(value: string) {
+    const nextTimeColumn = value || null;
+    if (nextTimeColumn) {
+      const nextOverrides = Object.fromEntries(
+        Object.entries(columnOverrides).filter(
+          ([, column]) => column !== nextTimeColumn,
+        ),
+      );
+      if (Object.keys(nextOverrides).length !== Object.keys(columnOverrides).length) {
+        onColumnOverrideChange(nextOverrides);
+      }
+    }
+    onTimeColumnChange(nextTimeColumn);
+  }
+
+  function handleUnitOverride(role: string, value: string) {
+    const next = { ...unitOverrides };
+    if (value.trim()) next[role] = value;
+    else delete next[role];
+    onUnitOverrideChange(next);
+  }
+
+  function unitOptions(role: string): string[] {
+    return role === "pressure"
+      ? PRESSURE_UNIT_OPTIONS
+      : TEMPERATURE_UNIT_OPTIONS;
+  }
+
+  function effectiveColumn(role: string): string {
+    const channel = installation?.channels.find((item) => item.role === role);
+    return columnOverrides[role] || channel?.default_column || "";
+  }
+
+  function isUsedByAnotherRole(role: string, column: string): boolean {
+    return Boolean(
+      installation?.channels.some(
+        (channel) =>
+          channel.role !== role && effectiveColumn(channel.role) === column,
+      ),
+    );
+  }
+
+  function isUsedByAnyRole(column: string): boolean {
+    return Boolean(
+      installation?.channels.some(
+        (channel) => effectiveColumn(channel.role) === column,
+      ),
+    );
   }
 
   return (
@@ -106,11 +179,21 @@ export function ExperimentDropdown({
               onChange={(e) => handleInstallation(e.target.value)}
             >
               <option value="">— выбрать —</option>
-              {reference.installations.map((i) => (
-                <option key={i.key} value={i.key}>
-                  {i.label}
-                </option>
-              ))}
+              {reference.installations.map((i) => {
+                const hasActiveMethod = i.methods.some(
+                  (method) => method.status === "active",
+                );
+                return (
+                  <option
+                    key={i.key}
+                    value={i.key}
+                    disabled={!hasActiveMethod}
+                  >
+                    {i.label}
+                    {!hasActiveMethod ? " · в разработке" : ""}
+                  </option>
+                );
+              })}
             </select>
           </div>
           <div className="field">
@@ -140,6 +223,7 @@ export function ExperimentDropdown({
               className="input"
               type="number"
               step="0.0001"
+              min="0.000000001"
               value={config.reactor_volume_m3 ?? ""}
               placeholder={
                 installation && installation.default_volume_m3 > 0
@@ -162,6 +246,7 @@ export function ExperimentDropdown({
               className="input"
               type="number"
               step="0.1"
+              min="0.000001"
               value={config.stoichiometric_number ?? ""}
               placeholder={gas?.default_stoichiometric_number?.toString() ?? "N"}
               onChange={(e) =>
@@ -223,38 +308,69 @@ export function ExperimentDropdown({
               <select
                 className="input"
                 value={timeColumn ?? ""}
-                onChange={(e) => onTimeColumnChange(e.target.value || null)}
+                onChange={(e) => handleTimeColumn(e.target.value)}
                 disabled={columns.length === 0}
               >
                 <option value="">Время</option>
                 {columns.map((column) => (
-                  <option key={column} value={column}>
+                  <option
+                    key={column}
+                    value={column}
+                    disabled={isUsedByAnyRole(column)}
+                  >
                     {column}
                   </option>
                 ))}
               </select>
             </div>
             {installation.channels.map((channel) => (
-              <div className="field" key={channel.role}>
+              <div className="field channel-mapping" key={channel.role}>
                 <label>
                   {channel.label}
                   {!channel.required ? " (необяз.)" : ""}
                 </label>
-                <select
-                  className="input"
-                  value={columnOverrides[channel.role] ?? ""}
-                  onChange={(e) =>
-                    handleColumnOverride(channel.role, e.target.value)
-                  }
-                  disabled={columns.length === 0}
-                >
-                  <option value="">{channel.default_column}</option>
-                  {columns.map((column) => (
-                    <option key={column} value={column}>
-                      {column}
+                <div className="channel-mapping__controls">
+                  <select
+                    className="input"
+                    value={columnOverrides[channel.role] ?? ""}
+                    onChange={(e) =>
+                      handleColumnOverride(channel.role, e.target.value)
+                    }
+                    disabled={columns.length === 0}
+                    aria-label={`Столбец: ${channel.label}`}
+                  >
+                    <option value="">{channel.default_column} (авто)</option>
+                    {columns.map((column) => (
+                      <option
+                        key={column}
+                        value={column}
+                        disabled={
+                          column === timeColumn ||
+                          isUsedByAnotherRole(channel.role, column)
+                        }
+                      >
+                        {column}
+                      </option>
+                    ))}
+                  </select>
+                  <select
+                    className="input channel-mapping__unit"
+                    value={unitOverrides[channel.role] ?? ""}
+                    onChange={(event) =>
+                      handleUnitOverride(channel.role, event.target.value)
+                    }
+                    aria-label={`Исходная единица: ${channel.label}`}
+                  >
+                    <option value="">
+                      {channel.default_unit || "без единицы"} (авто)
                     </option>
-                  ))}
-                </select>
+                    {unitOptions(channel.role).map((unit) => (
+                      <option value={unit} key={unit}>
+                        {unit}
+                      </option>
+                    ))}
+                  </select>
+                </div>
               </div>
             ))}
           </div>
@@ -331,6 +447,7 @@ export function ExperimentDropdown({
               className="input"
               type="number"
               step="0.01"
+              min="0.000001"
               value={config.m_s_g ?? ""}
               placeholder="100"
               onChange={(e) =>
@@ -348,6 +465,7 @@ export function ExperimentDropdown({
               className="input"
               type="number"
               step="0.01"
+              min="0.000001"
               value={config.m_g_g ?? ""}
               placeholder="10"
               onChange={(e) =>

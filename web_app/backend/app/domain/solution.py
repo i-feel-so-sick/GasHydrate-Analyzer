@@ -15,6 +15,7 @@ $\\rho_{water}$ — плотность воды.
 
 from __future__ import annotations
 
+import math
 from abc import ABC
 from abc import abstractmethod
 from dataclasses import dataclass
@@ -57,6 +58,20 @@ class Electrolyte:
     label: str
     density_kg_m3: float
     molar_mass_kg_mol: float
+
+    def __post_init__(self) -> None:
+        if not self.label.strip():
+            raise ValidationError("Название электролита не может быть пустым")
+        if not math.isfinite(self.density_kg_m3) or self.density_kg_m3 <= 0:
+            raise ValidationError(
+                "Плотность электролита должна быть конечной и положительной, "
+                f"получено {self.density_kg_m3}"
+            )
+        if not math.isfinite(self.molar_mass_kg_mol) or self.molar_mass_kg_mol <= 0:
+            raise ValidationError(
+                "Молярная масса электролита должна быть конечной и положительной, "
+                f"получено {self.molar_mass_kg_mol}"
+            )
 
 
 ELECTROLYTE_REGISTRY: dict[ElectrolyteKey, Electrolyte] = {
@@ -146,7 +161,7 @@ class SolutionWithElectrolyte(Solution):
     mass_fraction: float
 
     def __post_init__(self) -> None:
-        if not 0.0 <= self.mass_fraction <= 1.0:
+        if not math.isfinite(self.mass_fraction) or not 0.0 <= self.mass_fraction <= 1.0:
             raise ValidationError(
                 f"Массовая доля электролита должна быть в [0, 1], получено {self.mass_fraction}"
             )

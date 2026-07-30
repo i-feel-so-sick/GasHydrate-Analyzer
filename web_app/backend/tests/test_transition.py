@@ -140,6 +140,22 @@ class TestWarnings:
         result = compute_transition(_baseline_inputs(P_ini_sensor=250.0, P_fin_sensor=300.0))
         assert any("ΔP" in warning for warning in result.warnings)
 
+    def test_impossible_mass_percentages_trigger_warnings(self) -> None:
+        result = compute_transition(
+            _baseline_inputs(
+                m_s_g=1.0,
+                m_g_g=0.001,
+                P_fin_sensor=50.0,
+            )
+        )
+
+        assert result.K_g_percent > 100
+        assert result.K_s_percent > 100
+        assert result.m_h_kg > result.M_s_kg + result.M_g_kg
+        assert any("K_g > 100%" in warning for warning in result.warnings)
+        assert any("K_s > 100%" in warning for warning in result.warnings)
+        assert any("материальным балансом" in warning for warning in result.warnings)
+
 
 class TestUnitsSanity:
     """Проверка, что используемые константы стабильны."""

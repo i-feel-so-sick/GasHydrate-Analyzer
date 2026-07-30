@@ -44,6 +44,7 @@ def test_analyze_autoclave_returns_three_role_charts(autoclave_xlsx: Path) -> No
     assert data["installation_key"] == "autoclave"
     assert data["installation_label"] == "Автоклав"
     assert data["row_count"] == 60
+    assert "file_path" not in data["metadata"]
     assert len(data["timestamps_iso"]) == 60
     assert len(data["hours"]) == 60
     assert data["hours"][0] == 0.0
@@ -57,6 +58,9 @@ def test_analyze_autoclave_returns_three_role_charts(autoclave_xlsx: Path) -> No
     assert pressure_trace["y"][0] == pytest.approx(30.0)
     assert pressure_trace["y"][-1] == pytest.approx(25.0)
     assert "бар" in pressure_trace["hovertemplate"]
+    assert "Час:" not in pressure_trace["hovertemplate"]
+    assert "Время:" not in pressure_trace["hovertemplate"]
+    assert pressure_chart["layout"]["xaxis"]["unifiedhovertitle"] == {"text": "Время: %{x:.3f} ч"}
 
 
 def test_analyze_returns_reusable_file_token(autoclave_xlsx: Path) -> None:

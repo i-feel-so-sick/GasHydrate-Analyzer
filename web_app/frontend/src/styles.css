@@ -688,6 +688,50 @@ button, input, select, textarea {
   align-items: center;
 }
 
+.chart-toolbar {
+  flex: 1 1 auto;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.overlay-toggle {
+  height: 26px;
+  padding: 0 10px;
+  border-radius: 6px;
+  border: 1px solid var(--border);
+  background: transparent;
+  color: var(--text-3);
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  white-space: nowrap;
+  transition: background 140ms, border-color 140ms, color 140ms;
+}
+
+.overlay-toggle:hover {
+  border-color: var(--border-strong);
+  color: var(--text);
+}
+
+.overlay-toggle.is-active {
+  background: var(--accent-soft);
+  border-color: var(--accent);
+  color: var(--accent);
+}
+
+.overlay-toggle__icon {
+  width: 14px;
+  height: 14px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
 /* ─── Alerts ────────────────────────────────────────────── */
 
 .alert {
@@ -699,6 +743,41 @@ button, input, select, textarea {
   border: 1px solid;
   font-size: 13px;
   margin: 10px 20px 0;
+}
+
+.alert--dismissible {
+  position: relative;
+  padding-left: 38px;
+}
+
+.alert__dismiss {
+  position: absolute;
+  top: 6px;
+  left: 6px;
+  display: inline-flex;
+  width: 22px;
+  height: 22px;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+  border: 0;
+  border-radius: 4px;
+  background: transparent;
+  color: currentColor;
+  cursor: pointer;
+}
+
+.alert__dismiss:hover {
+  background: color-mix(in srgb, currentColor 14%, transparent);
+}
+
+.alert__dismiss:focus-visible {
+  outline: 2px solid currentColor;
+  outline-offset: 1px;
+}
+
+.alert__dismiss svg {
+  margin: 0;
 }
 
 .alert svg {
@@ -786,6 +865,47 @@ button, input, select, textarea {
   margin: 0;
 }
 
+.chart-pills--overlay .chart-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.chart-pills--overlay .chart-pill.is-active {
+  background: var(--accent-soft);
+  border-color: var(--accent);
+  color: var(--accent);
+}
+
+.chart-pill__check {
+  width: 13px;
+  height: 13px;
+  border-radius: 3px;
+  border: 1px solid var(--border-strong);
+  background: var(--bg);
+  color: transparent;
+  flex-shrink: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 10px;
+  font-weight: 700;
+  line-height: 1;
+  transition: background 140ms, border-color 140ms, color 140ms;
+}
+
+.chart-pills--overlay .chart-pill.is-active .chart-pill__check {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: #ffffff;
+}
+
+@media (max-width: 900px) {
+  .chart-toolbar {
+    flex-basis: 100%;
+  }
+}
+
 /* ─── Chart panel ───────────────────────────────────────── */
 
 .chart-stage {
@@ -809,6 +929,20 @@ button, input, select, textarea {
   flex: 1;
   overflow: hidden;
   position: relative;
+}
+
+.chart-panel__error {
+  position: absolute;
+  inset: 0;
+  z-index: 2;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  padding: 40px;
+  text-align: center;
+  background: var(--bg);
 }
 
 /* ─── Empty state ───────────────────────────────────────── */
@@ -892,13 +1026,29 @@ button, input, select, textarea {
   width: 100%;
   padding: 8px 20px;
   background: var(--bg);
-  border: none;
   border-bottom: 1px solid transparent;
   color: inherit;
-  cursor: pointer;
   text-align: left;
   flex-shrink: 0;
   transition: background 140ms, border-color 140ms;
+}
+
+.data-preview__toggle {
+  display: flex;
+  flex: 1 1 auto;
+  min-width: 0;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  cursor: pointer;
+  text-align: left;
+}
+
+.data-preview__toggle:focus-visible {
+  outline: 2px solid var(--accent-ring);
+  outline-offset: 3px;
+  border-radius: 3px;
 }
 
 .data-preview__header:hover {
@@ -913,6 +1063,7 @@ button, input, select, textarea {
   display: flex;
   align-items: center;
   gap: 10px;
+  min-width: 0;
   color: var(--text-3);
 }
 
@@ -934,6 +1085,10 @@ button, input, select, textarea {
 .data-preview__filename {
   font-size: 12px;
   color: var(--text-3);
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .table-wrap {
@@ -1227,6 +1382,16 @@ kbd {
   font-feature-settings: "ss01";
 }
 
+.channel-mapping__controls {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(110px, 0.7fr);
+  gap: 6px;
+}
+
+.channel-mapping__unit {
+  min-width: 0;
+}
+
 /* ─── Picking strip ─────────────────────────────────────── */
 
 .picking-strip {
@@ -1251,11 +1416,73 @@ kbd {
   gap: 4px;
 }
 
+.picking-manual {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.picking-manual__field {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  color: var(--text-3);
+}
+
+.picking-manual__label {
+  white-space: nowrap;
+}
+
+.picking-manual__input-wrap {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+}
+
+.picking-manual__input {
+  width: 104px;
+  height: 28px;
+  padding: 5px 24px 5px 8px;
+  border-radius: 6px;
+  border: 1px solid var(--border);
+  background: var(--bg);
+  color: var(--text);
+  outline: none;
+  font-size: 12.5px;
+  font-variant-numeric: tabular-nums;
+  transition: border-color 140ms, box-shadow 140ms;
+}
+
+.picking-manual__input:focus {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 3px var(--accent-ring);
+}
+
+.picking-manual__input::placeholder {
+  color: var(--text-4);
+}
+
+.picking-manual__unit {
+  position: absolute;
+  right: 8px;
+  color: var(--text-4);
+  font-size: 11.5px;
+  pointer-events: none;
+}
+
 .picking-strip__hint {
   font-size: 12px;
   color: var(--text-3);
   flex: 1 1 auto;
   min-width: 200px;
+}
+
+.picking-strip__manual-error {
+  display: block;
+  margin-top: 2px;
+  color: var(--danger);
 }
 
 .picking-chip {
@@ -1571,16 +1798,10 @@ kbd {
 
 /* ─── Responsive ────────────────────────────────────────── */
 
-@media (max-width: 1000px) {
-  .app-shell {
-    grid-template-columns: 260px minmax(0, 1fr);
-  }
-}
-
 @media (max-width: 720px) {
   .app-shell {
     grid-template-columns: 1fr;
-    grid-template-rows: 52px auto 1fr;
+    grid-template-rows: 52px auto;
     height: auto;
     min-height: 100vh;
     overflow: auto;
@@ -1598,5 +1819,9 @@ kbd {
 
   .metrics {
     margin-left: 0;
+  }
+
+  .channel-mapping__controls {
+    grid-template-columns: 1fr;
   }
 }

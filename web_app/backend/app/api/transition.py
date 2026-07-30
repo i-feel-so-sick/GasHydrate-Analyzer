@@ -48,19 +48,19 @@ def compute_transition_endpoint(request: TransitionRequest) -> TransitionResult:
     """
     cache: FileCache = get_file_cache()
 
-    try:
-        entry = cache.get(request.file_token)
-    except FileCacheError as exc:
-        raise HTTPException(status_code=404, detail=str(exc)) from exc
-
     service: TransitionService = get_transition_service()
 
     try:
-        return service.compute(
-            request=request,
-            file_path=entry.path,
-            file_metadata=entry.metadata,
-        )
+        with cache.checkout(request.file_token) as entry:
+            return service.compute(
+                request=request,
+                file_path=entry.path,
+                file_metadata=entry.metadata,
+                expected_installation_key=entry.installation_key,
+                snapshot=entry.transition_snapshot,
+            )
+    except FileCacheError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
     except NotFoundError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
     except ValidationError as exc:
@@ -69,7 +69,7 @@ def compute_transition_endpoint(request: TransitionRequest) -> TransitionResult:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     except Exception as exc:  # pragma: no cover
         logger.exception("Непредвиденная ошибка расчёта §7")
-        raise HTTPException(status_code=500, detail=f"Ошибка расчёта §7: {exc}") from exc
+        raise HTTPException(status_code=500, detail="Внутренняя ошибка расчёта §7") from exc
 
 
 __all__ = ["router"]

@@ -2,6 +2,7 @@
 Pressure unit normalization and conversion helpers.
 """
 
+import math
 from typing import Iterable
 from typing import List
 from typing import Optional
@@ -22,6 +23,8 @@ PRESSURE_UNIT_ALIASES = {
     "kpa": "кПа",
     "0.1 бар": "0.1 бар",
     "0,1 бар": "0.1 бар",
+    "0.1 bar": "0.1 бар",
+    "0,1 bar": "0.1 бар",
     "десятые бара": "0.1 бар",
     "bar*10": "0.1 бар",
     "bar×10": "0.1 бар",
@@ -79,11 +82,23 @@ def convert_pressure_value(value: float, from_unit: str, to_unit: str) -> float:
     if not target:
         raise ValueError(f"Unsupported target pressure unit: {to_unit}")
 
-    if source == target:
-        return value
+    if isinstance(value, bool):
+        raise ValueError("Pressure value must be a finite number")
+    try:
+        numeric_value = float(value)
+    except (TypeError, ValueError) as exc:
+        raise ValueError("Pressure value must be a finite number") from exc
+    if not math.isfinite(numeric_value):
+        raise ValueError("Pressure value must be a finite number")
 
-    value_in_kpa = value * PRESSURE_UNIT_KPA_FACTORS[source]
-    return value_in_kpa / PRESSURE_UNIT_KPA_FACTORS[target]
+    if source == target:
+        return numeric_value
+
+    value_in_kpa = numeric_value * PRESSURE_UNIT_KPA_FACTORS[source]
+    converted = value_in_kpa / PRESSURE_UNIT_KPA_FACTORS[target]
+    if not math.isfinite(converted):
+        raise ValueError("Converted pressure value is not finite")
+    return converted
 
 
 def convert_pressure_series(values: Iterable[float], from_unit: str, to_unit: str) -> List[float]:

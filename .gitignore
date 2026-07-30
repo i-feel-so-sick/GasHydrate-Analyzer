@@ -13,8 +13,8 @@ dist/
 downloads/
 eggs/
 .eggs/
-lib/
-lib64/
+/lib/
+/lib64/
 parts/
 sdist/
 var/
@@ -30,7 +30,9 @@ logs/
 # Data files
 data/*.xlsx
 data/*.xls
+data/*.xlsm
 data/*.csv
+data/*.txt
 
 # IDE
 .vscode/
@@ -61,6 +63,8 @@ dmypy.json
 .python-version
 .env
 .env.*
+!web_app/backend/.env.example
+!web_app/frontend/.env.example
 
 # PyInstaller
 *.spec

@@ -16,6 +16,7 @@
 
 from __future__ import annotations
 
+import math
 from dataclasses import dataclass
 from typing import Final
 
@@ -154,6 +155,19 @@ def compute_transition(inputs: TransitionInputs) -> TransitionResult:
     T_ini_K = inputs.T_ini_C + CELSIUS_TO_KELVIN
     T_fin_K = inputs.T_fin_C + CELSIUS_TO_KELVIN
 
+    converted_state = {
+        "P_ini_Pa": P_ini_Pa,
+        "P_fin_Pa": P_fin_Pa,
+        "T_ini_K": T_ini_K,
+        "T_fin_K": T_fin_K,
+    }
+    non_finite_state = [name for name, value in converted_state.items() if not math.isfinite(value)]
+    if non_finite_state:
+        raise ValidationError(
+            "Перевод давления/температуры в СИ дал NaN или бесконечность: "
+            + ", ".join(non_finite_state)
+        )
+
     # §7.8 / §7.9: разности.
     delta_P_Pa = P_fin_Pa - P_ini_Pa
     delta_T_K = T_ini_K - T_fin_K
@@ -195,13 +209,49 @@ def compute_transition(inputs: TransitionInputs) -> TransitionResult:
 
     # §7.14: коэффициент K.
     N = inputs.stoichiometric_number
-    K_coef = mu_gas / (mu_gas + N * mu_solution)
+    hydrate_molar_mass = mu_gas + N * mu_solution
+    if not math.isfinite(hydrate_molar_mass) or hydrate_molar_mass <= 0:
+        raise ValidationError(
+            "Молярная масса гидрата должна быть конечной и положительной; "
+            "проверьте N и молярные массы"
+        )
+    K_coef = mu_gas / hydrate_molar_mass
+    if not math.isfinite(K_coef) or K_coef <= 0:
+        raise ValidationError(
+            "Коэффициент K должен быть конечным и положительным; проверьте N и молярные массы"
+        )
 
     # §7.15: масса образовавшегося гидрата.
     m_h_kg = delta_m_kg / K_coef
 
     # §7.16: доля раствора, перешедшего в гидрат.
     K_s_percent = m_h_kg * 100.0 / M_s_kg
+
+    calculated = {
+        "M_s_kg": M_s_kg,
+        "M_g_kg": M_g_kg,
+        "P_ini_Pa": P_ini_Pa,
+        "P_fin_Pa": P_fin_Pa,
+        "T_ini_K": T_ini_K,
+        "T_fin_K": T_fin_K,
+        "delta_P_Pa": delta_P_Pa,
+        "delta_T_K": delta_T_K,
+        "density_solution_kg_m3": density_solution,
+        "molar_mass_gas_kg_mol": mu_gas,
+        "molar_mass_solution_kg_mol": mu_solution,
+        "V_s_m3": V_s_m3,
+        "V_g_m3": V_g_m3,
+        "delta_m_kg": delta_m_kg,
+        "K_coef": K_coef,
+        "m_h_kg": m_h_kg,
+        "K_g_percent": K_g_percent,
+        "K_s_percent": K_s_percent,
+    }
+    non_finite = [name for name, value in calculated.items() if not math.isfinite(value)]
+    if non_finite:
+        raise ValidationError(
+            "Расчёт дал NaN или бесконечность для величин: " + ", ".join(non_finite)
+        )
 
     warnings: list[str] = []
     if delta_P_Pa >= 0:
@@ -218,6 +268,21 @@ def compute_transition(inputs: TransitionInputs) -> TransitionResult:
         warnings.append(
             "Δm ≤ 0: расчёт даёт неположительную массу газа в гидрате. "
             "Проверьте корректность выбранных точек и знак ΔP."
+        )
+    if K_g_percent > 100:
+        warnings.append(
+            "K_g > 100%: расчётная масса газа в гидрате превышает введённую "
+            "массу газа. Проверьте объём реактора, массы и выбранные точки."
+        )
+    if K_s_percent > 100:
+        warnings.append(
+            "K_s > 100%: расчётная масса гидрата превышает массу раствора. "
+            "Проверьте исходные параметры и выбранные точки."
+        )
+    if m_h_kg > M_s_kg + M_g_kg:
+        warnings.append(
+            "m_h превышает суммарную загруженную массу раствора и газа; "
+            "результат физически несогласован с материальным балансом."
         )
 
     return TransitionResult(
@@ -252,6 +317,25 @@ def _validate(inputs: TransitionInputs) -> None:
     Raises:
         ValidationError: При нарушении любого из инвариантов.
     """
+    numeric_inputs = {
+        "reactor_volume_m3": inputs.reactor_volume_m3,
+        "stoichiometric_number": inputs.stoichiometric_number,
+        "m_s_g": inputs.m_s_g,
+        "m_g_g": inputs.m_g_g,
+        "P_ini_sensor": inputs.P_ini_sensor,
+        "T_ini_C": inputs.T_ini_C,
+        "P_fin_sensor": inputs.P_fin_sensor,
+        "T_fin_C": inputs.T_fin_C,
+        "molar_mass_gas": inputs.gas.molar_mass,
+        "density_solution": inputs.solution.density_kg_m3,
+        "molar_mass_solution": inputs.solution.molar_mass,
+    }
+    non_finite = [name for name, value in numeric_inputs.items() if not math.isfinite(value)]
+    if non_finite:
+        raise ValidationError(
+            "Входные данные содержат NaN или бесконечность: " + ", ".join(non_finite)
+        )
+
     if inputs.m_s_g <= 0:
         raise ValidationError(
             f"Масса раствора должна быть положительной, получено {inputs.m_s_g} г"
@@ -266,6 +350,17 @@ def _validate(inputs: TransitionInputs) -> None:
         raise ValidationError(
             "Стехиометрическое число N должно быть положительным, получено "
             f"{inputs.stoichiometric_number}"
+        )
+
+    positive_properties = {
+        "молярная масса газа": inputs.gas.molar_mass,
+        "плотность раствора": inputs.solution.density_kg_m3,
+        "молярная масса раствора": inputs.solution.molar_mass,
+    }
+    invalid_properties = [name for name, value in positive_properties.items() if value <= 0]
+    if invalid_properties:
+        raise ValidationError(
+            "Физические свойства должны быть положительными: " + ", ".join(invalid_properties)
         )
 
 
