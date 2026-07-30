@@ -26,6 +26,20 @@ export type PlotSettingsPayload = {
   signal_downsample_factor: number;
 };
 
+export type ChartVisualSettings = Pick<
+  PlotSettingsPayload,
+  | "line_width"
+  | "line_alpha"
+  | "show_markers"
+  | "marker_size"
+  | "marker_style"
+>;
+
+export type ChartVisualSettingsOverrides = Record<
+  string,
+  Partial<ChartVisualSettings>
+>;
+
 export type ChartSpec = {
   id: string;
   title: string;

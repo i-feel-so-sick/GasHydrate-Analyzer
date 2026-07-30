@@ -11,6 +11,7 @@ import createPlotlyComponent from "react-plotly.js/factory";
 import Plotly from "plotly.js/dist/plotly-gl2d.min.js";
 import { applyLiveTraceSettings } from "../lib/livePlotSettings";
 import type {
+  ChartVisualSettingsOverrides,
   ChartSpec,
   Markers,
   PickingMode,
@@ -96,6 +97,7 @@ type Props = {
   viewRevision?: string | number;
   uiRevision?: string | number;
   plotSettings?: PlotSettingsPayload;
+  traceSettingsByChartId?: ChartVisualSettingsOverrides;
   onPick?: (timestampIso: string) => void;
 };
 
@@ -425,6 +427,7 @@ function ChartPanelImpl({
   viewRevision,
   uiRevision,
   plotSettings,
+  traceSettingsByChartId,
   onPick,
 }: Props) {
   const picking = pickingMode !== null && pickingMode !== undefined;
@@ -494,6 +497,7 @@ function ChartPanelImpl({
     figureRevision: renderedFigure.revision,
     layout: renderedFigure.layout,
     plotSettings,
+    traceSettingsByChartId,
     traces: renderedFigure.traces,
   });
   const requestFigureCommit = useCallback(() => {
@@ -541,11 +545,12 @@ function ChartPanelImpl({
       figureRevision: renderedFigure.revision,
       layout: renderedFigure.layout,
       plotSettings,
+      traceSettingsByChartId,
       traces: renderedFigure.traces,
     };
     // Invalidate an update that captured settings from the previous commit.
     liveRequestRef.current += 1;
-  }, [plotSettings, renderedFigure]);
+  }, [plotSettings, renderedFigure, traceSettingsByChartId]);
 
   useEffect(() => {
     mountedRef.current = true;
@@ -663,6 +668,8 @@ function ChartPanelImpl({
           const styledTraces = applyLiveTraceSettings(
             current.traces,
             current.plotSettings,
+            current.traceSettingsByChartId,
+            chart.id,
           );
           const lineIndexes = current.traces.flatMap((trace, index) => {
             const mode = typeof trace.mode === "string" ? trace.mode : "";
@@ -739,7 +746,7 @@ function ChartPanelImpl({
       // request behind the previous one; stale requests stop via isCurrent().
       liveQueueRef.current = liveQueueRef.current.then(runUpdate, runUpdate);
     });
-  }, [clearPlotError, handlePlotError]);
+  }, [chart.id, clearPlotError, handlePlotError]);
 
   useLayoutEffect(() => {
     scheduleLiveSettingsRef.current = scheduleLiveSettings;
@@ -750,7 +757,10 @@ function ChartPanelImpl({
         plotSettings.show_markers ? 1 : 0
       }:${plotSettings.marker_size}:${plotSettings.marker_style}:${
         plotSettings.show_grid ? 1 : 0
-      }`
+      }:${Object.entries(traceSettingsByChartId ?? {})
+        .sort(([left], [right]) => left.localeCompare(right))
+        .map(([chartId, override]) => `${chartId}:${JSON.stringify(override)}`)
+        .join("|")}`
     : "none";
 
   useEffect(() => {

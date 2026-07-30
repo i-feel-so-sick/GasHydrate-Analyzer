@@ -19,6 +19,8 @@ import {
 import type {
   AnalysisResponse,
   ChartSpec,
+  ChartVisualSettings,
+  ChartVisualSettingsOverrides,
   DataColumn,
   DefaultsResponse,
   ExperimentConfig,
@@ -34,6 +36,7 @@ import type {
 } from "./lib/types";
 import { ExperimentDropdown } from "./components/ExperimentDropdown";
 import { LazyChartPanel as ChartPanel } from "./components/LazyChartPanel";
+import { OverlayChartSettingsPanel } from "./components/OverlayChartSettingsPanel";
 import { PickingStrip } from "./components/PickingStrip";
 import { TransitionPanel } from "./components/TransitionPanel";
 import { buildOverlayChart } from "./chartOverlay";
@@ -174,6 +177,17 @@ const IconChart = ({ size = 14 }) => (
   <svg width={size} height={size} viewBox="0 0 24 24" {...iconProps}>
     <line x1="3" y1="20" x2="21" y2="20" />
     <polyline points="4 15 9 10 13 14 20 7" />
+  </svg>
+);
+
+const IconSliders = ({ size = 14 }) => (
+  <svg width={size} height={size} viewBox="0 0 24 24" {...iconProps}>
+    <line x1="4" y1="6" x2="20" y2="6" />
+    <circle cx="9" cy="6" r="2" />
+    <line x1="4" y1="12" x2="20" y2="12" />
+    <circle cx="15" cy="12" r="2" />
+    <line x1="4" y1="18" x2="20" y2="18" />
+    <circle cx="11" cy="18" r="2" />
   </svg>
 );
 
@@ -451,6 +465,9 @@ export default function App() {
   const [activeTab, setActiveTab] = useState<TabId>("hydrate");
   const [activeChartId, setActiveChartId] = useState<string>("");
   const [chartViewMode, setChartViewMode] = useState<ChartViewMode>("single");
+  const [overlaySettingsOpen, setOverlaySettingsOpen] = useState(false);
+  const [overlayChartSettings, setOverlayChartSettings] =
+    useState<ChartVisualSettingsOverrides>({});
   const [overlaySelection, dispatchOverlaySelection] = useReducer(
     overlaySelectionReducer,
     EMPTY_OVERLAY_SELECTION,
@@ -676,6 +693,11 @@ export default function App() {
     setDismissedWarningIds(new Set());
   }, [chartDataGeneration]);
 
+  useEffect(() => {
+    setOverlaySettingsOpen(false);
+    setOverlayChartSettings({});
+  }, [activeTab, chartDataGeneration]);
+
   useEffect(
     () => () => {
       inspectAbortRef.current?.abort();
@@ -710,6 +732,25 @@ export default function App() {
       document.removeEventListener("mousedown", onClick);
     };
   }, [openMenu]);
+
+  useEffect(() => {
+    if (!overlaySettingsOpen) return;
+    function onKey(event: KeyboardEvent) {
+      if (event.key === "Escape") setOverlaySettingsOpen(false);
+    }
+    function onClick(event: MouseEvent) {
+      const target = event.target as HTMLElement;
+      if (!target.closest(".overlay-settings-wrap")) {
+        setOverlaySettingsOpen(false);
+      }
+    }
+    document.addEventListener("keydown", onKey);
+    document.addEventListener("mousedown", onClick);
+    return () => {
+      document.removeEventListener("keydown", onKey);
+      document.removeEventListener("mousedown", onClick);
+    };
+  }, [overlaySettingsOpen]);
 
   const resetChartView = useCallback(() => {
     setChartViewMode("single");
@@ -1192,6 +1233,25 @@ export default function App() {
     setPlotSettings({ ...plotSettings, ...patch });
   }
 
+  function patchOverlayChartSettings(
+    chartId: string,
+    patch: Partial<ChartVisualSettings>,
+  ) {
+    setOverlayChartSettings((current) => ({
+      ...current,
+      [chartId]: { ...current[chartId], ...patch },
+    }));
+  }
+
+  function resetOverlayChartSettings(chartId: string) {
+    setOverlayChartSettings((current) => {
+      if (!current[chartId]) return current;
+      const next = { ...current };
+      delete next[chartId];
+      return next;
+    });
+  }
+
   function updateColumn(index: number, patch: Partial<DataColumn>) {
     if (!setup) return;
     replaceSetup({
@@ -1335,6 +1395,7 @@ export default function App() {
     }
     activeTabRef.current = tab;
     setChartViewMode("single");
+    setOverlaySettingsOpen(false);
     dispatchOverlaySelection({ type: "reset" });
     setActiveChartId("");
     setOpenMenu(null);
@@ -1350,6 +1411,7 @@ export default function App() {
     });
     setChartViewMode(mode);
     if (mode === "single") {
+      setOverlaySettingsOpen(false);
       const selectedChart = activeCharts.find((chart) =>
         overlaySelectedIds.includes(chart.id),
       );
@@ -1378,6 +1440,7 @@ export default function App() {
       const fallbackChart = activeCharts.find((chart) => chart.id !== chartId);
       setActiveChartId(fallbackChart?.id ?? chartId);
       setChartViewMode("single");
+      setOverlaySettingsOpen(false);
       dispatchOverlaySelection({ type: "reset" });
       return;
     }
@@ -1546,6 +1609,39 @@ export default function App() {
                 Наложение
               </button>
 
+              {isOverlayMode && plotSettings && (
+                <div className="overlay-settings-wrap">
+                  <button
+                    type="button"
+                    className={`overlay-toggle${
+                      overlaySettingsOpen ? " is-active" : ""
+                    }`}
+                    onClick={(event) => {
+                      event.preventDefault();
+                      setOverlaySettingsOpen((current) => !current);
+                    }}
+                    aria-expanded={overlaySettingsOpen}
+                    title="Настроить каждый наложенный график отдельно"
+                  >
+                    <span className="overlay-toggle__icon">
+                      <IconSliders size={13} />
+                    </span>
+                    Настройки графиков
+                  </button>
+
+                  {overlaySettingsOpen && (
+                    <OverlayChartSettingsPanel
+                      charts={overlaySelectedCharts}
+                      baseSettings={plotSettings}
+                      overrides={overlayChartSettings}
+                      onPatch={patchOverlayChartSettings}
+                      onReset={resetOverlayChartSettings}
+                      onClose={() => setOverlaySettingsOpen(false)}
+                    />
+                  )}
+                </div>
+              )}
+
               <div
                 className={`chart-pills chart-pills--inline${
                   isOverlayMode ? " chart-pills--overlay" : ""
@@ -1664,7 +1760,12 @@ export default function App() {
                 viewRevision={chartViewRevision}
                 uiRevision={chartUiRevision}
                 plotSettings={
-                  activeTab !== "hydrate" ? plotSettings ?? undefined : undefined
+                  activeTab !== "hydrate" || isOverlayMode
+                    ? plotSettings ?? undefined
+                    : undefined
+                }
+                traceSettingsByChartId={
+                  isOverlayMode ? overlayChartSettings : undefined
                 }
                 onPick={activeTab === "hydrate" ? handlePick : undefined}
               />

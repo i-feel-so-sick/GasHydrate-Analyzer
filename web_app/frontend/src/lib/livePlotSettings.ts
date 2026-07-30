@@ -4,6 +4,8 @@ import {
   normalizePressureUnit,
 } from "./legacySettings";
 import type {
+  ChartVisualSettings,
+  ChartVisualSettingsOverrides,
   ChartSpec,
   PlotSettingsPayload,
   SetupPayload,
@@ -279,28 +281,42 @@ function modeWithMarkers(mode: unknown, showMarkers: boolean): string {
 export function applyLiveTraceSettings(
   traces: any[],
   settings: PlotSettingsPayload | undefined,
+  settingsByChartId?: ChartVisualSettingsOverrides,
+  fallbackChartId?: string,
 ): any[] {
   if (!settings) return traces;
-  const markerSymbol =
-    PLOTLY_MARKER_SYMBOLS[settings.marker_style] ?? "circle";
 
   return traces.map((trace) => {
     const mode = typeof trace.mode === "string" ? trace.mode : "";
     const hasLines = mode.split("+").includes("lines") || (!mode && trace.line);
     if (!hasLines) return trace;
 
+    const chartId =
+      typeof trace.legendgroup === "string" && trace.legendgroup.length > 0
+        ? trace.legendgroup
+        : fallbackChartId;
+    const effectiveSettings: ChartVisualSettings = {
+      line_width: settings.line_width,
+      line_alpha: settings.line_alpha,
+      show_markers: settings.show_markers,
+      marker_size: settings.marker_size,
+      marker_style: settings.marker_style,
+      ...(chartId ? settingsByChartId?.[chartId] : undefined),
+    };
+    const markerSymbol =
+      PLOTLY_MARKER_SYMBOLS[effectiveSettings.marker_style] ?? "circle";
     const next = {
       ...trace,
-      line: { ...(trace.line ?? {}), width: settings.line_width },
-      opacity: settings.line_alpha,
+      line: { ...(trace.line ?? {}), width: effectiveSettings.line_width },
+      opacity: effectiveSettings.line_alpha,
     };
     if (trace.hoverinfo === "skip") return next;
 
-    next.mode = modeWithMarkers(trace.mode, settings.show_markers);
-    if (settings.show_markers) {
+    next.mode = modeWithMarkers(trace.mode, effectiveSettings.show_markers);
+    if (effectiveSettings.show_markers) {
       next.marker = {
         ...(trace.marker ?? {}),
-        size: settings.marker_size,
+        size: effectiveSettings.marker_size,
         symbol: markerSymbol,
       };
     }
