@@ -4,6 +4,7 @@ Sidebar control panel component.
 
 import logging
 import tkinter as tk
+from tkinter import messagebox
 from typing import Callable
 from typing import Optional
 
@@ -594,21 +595,40 @@ class SidebarPanel(BaseComponent):
         if not data or not data.hours:
             return
 
-        max_time = float(max(data.hours))
-        self.time_range = (0, max_time)
-        slider_steps = 1 if max_time <= 0 else max(1, min(5000, int(round(max_time * 10))))
+        try:
+            hours = np.asarray(data.hours, dtype=float)
+        except (TypeError, ValueError):
+            logger.warning("Некорректные значения времени для фильтра")
+            return
+        if hours.ndim != 1 or hours.size == 0 or not np.all(np.isfinite(hours)):
+            logger.warning("Фильтр времени получил пустые или неконечные значения")
+            return
+
+        min_time = float(hours.min())
+        max_time = float(hours.max())
+        span = max_time - min_time
+        self.time_range = (min_time, max_time)
+        slider_steps = 1 if span <= 0 else max(1, min(5000, int(round(span * 10))))
+        # CTkSlider divides by (to - from) internally. A single-point dataset
+        # therefore needs a harmless display range even though the logical
+        # filter remains exactly [min_time, max_time].
+        slider_max = max_time if span > 0 else min_time + 1.0
 
         # Enable first so configure/set work correctly on CTkSlider
         self._set_filter_enabled(True)
 
         # Update slider ranges
         if self.time_start_slider:
-            self.time_start_slider.configure(from_=0, to=max_time, number_of_steps=slider_steps)
+            self.time_start_slider.configure(
+                from_=min_time, to=slider_max, number_of_steps=slider_steps
+            )
         if self.time_end_slider:
-            self.time_end_slider.configure(from_=0, to=max_time, number_of_steps=slider_steps)
+            self.time_end_slider.configure(
+                from_=min_time, to=slider_max, number_of_steps=slider_steps
+            )
 
         # Sync controls without triggering plot regeneration on file load
-        self._set_time_values(0, max_time, apply=False)
+        self._set_time_values(min_time, max_time, apply=False)
 
     def _set_entry_text(self, entry: Optional[ctk.CTkEntry], value: str):
         """Safely update entry text without leaving stale values."""
@@ -627,9 +647,10 @@ class SidebarPanel(BaseComponent):
         if not text:
             return None
         try:
-            return float(text)
+            value = float(text)
         except ValueError:
             return None
+        return value if np.isfinite(value) else None
 
     def _parse_int_entry(self, entry: Optional[ctk.CTkEntry]) -> Optional[int]:
         """Parse positive integer from entry (supports optional x prefix/suffix)."""
@@ -660,8 +681,15 @@ class SidebarPanel(BaseComponent):
         if range_max < range_min:
             range_min, range_max = range_max, range_min
 
-        start_val = max(range_min, min(float(start_val), range_max))
-        end_val = max(range_min, min(float(end_val), range_max))
+        try:
+            start_val = float(start_val)
+            end_val = float(end_val)
+        except (TypeError, ValueError):
+            return
+        if not np.isfinite(start_val) or not np.isfinite(end_val):
+            return
+        start_val = max(range_min, min(start_val, range_max))
+        end_val = max(range_min, min(end_val, range_max))
         if end_val < start_val:
             start_val, end_val = end_val, start_val
 
@@ -810,6 +838,14 @@ class SidebarPanel(BaseComponent):
     def _on_file_loaded(self, data):
         """Handle file loaded event."""
         if data:
+            # A callback scheduled for the previous dataset must not apply a
+            # stale filter or downsampling factor to the newly loaded file.
+            if self._filter_debounce_id is not None:
+                self.parent.after_cancel(self._filter_debounce_id)
+                self._filter_debounce_id = None
+            if self._signal_debounce_id is not None:
+                self.parent.after_cancel(self._signal_debounce_id)
+                self._signal_debounce_id = None
             self.update_info_text(data)
             self._update_time_filter_range(data)
             self._update_signal_downsample_display()
@@ -866,8 +902,28 @@ class SidebarPanel(BaseComponent):
 
     def _on_setup_selected(self, choice):
         """Handle setup selection from combobox."""
-        self.setup_config.set_current_setup_by_name(choice)
+        previous_setup = self.setup_config.get_current_setup()
+        if not self.setup_config.set_current_setup_by_name(choice):
+            messagebox.showerror(
+                "Ошибка сохранения",
+                "Не удалось выбрать установку и сохранить выбор.",
+            )
+            self._build_setup_selection()
+            self.update_setup_info_display()
+            return
+
+        current_setup = self.setup_config.get_current_setup()
         self.update_setup_info_display()
+        if current_setup is not None and (
+            previous_setup is None or current_setup.id != previous_setup.id
+        ):
+            self.event_bus.publish(
+                "setup:selected",
+                {
+                    "previous_setup_id": previous_setup.id if previous_setup else None,
+                    "setup_id": current_setup.id,
+                },
+            )
 
     def update_theme(self):
         """Update theme colors."""

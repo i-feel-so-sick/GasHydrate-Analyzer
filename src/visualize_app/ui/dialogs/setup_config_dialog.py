@@ -3,6 +3,7 @@ Setup configuration dialog for creating and editing experimental setup parameter
 """
 
 import logging
+import math
 from tkinter import messagebox
 from typing import Optional
 
@@ -364,7 +365,11 @@ class SetupConfigDialog(ctk.CTkToplevel):
         try:
             setup_name = self.name_entry.get().strip()
             description = self.description_entry.get().strip()
-            pressure_unit = self._resolve_pressure_unit_from_schema()
+            try:
+                pressure_unit = self._resolve_pressure_unit_from_schema()
+            except ValueError as error:
+                messagebox.showerror("Ошибка", str(error))
+                return
 
             # Parse volumes with comma support
             vessel_text = self.vessel_entry.get().replace(",", ".").strip()
@@ -394,6 +399,10 @@ class SetupConfigDialog(ctk.CTkToplevel):
             vessel_volume = float(vessel_text)
             water_volume = float(water_text)
 
+            if not math.isfinite(vessel_volume) or not math.isfinite(water_volume):
+                messagebox.showerror("Ошибка", "Объемы должны быть конечными числами")
+                return
+
             if vessel_volume <= 0:
                 messagebox.showerror("Ошибка", "Объем сосуда должен быть больше 0")
                 return
@@ -402,14 +411,14 @@ class SetupConfigDialog(ctk.CTkToplevel):
                 messagebox.showerror("Ошибка", "Объем воды должен быть больше 0")
                 return
 
-            if water_volume > vessel_volume:
-                messagebox.showerror("Ошибка", "Объем воды не может быть больше объема сосуда")
+            if water_volume >= vessel_volume:
+                messagebox.showerror("Ошибка", "Объем воды должен быть меньше объема сосуда")
                 return
 
             if not coeff_text:
                 coeff_text = "1.0"
             pressure_coefficient = float(coeff_text)
-            if pressure_coefficient <= 0:
+            if not math.isfinite(pressure_coefficient) or pressure_coefficient <= 0:
                 messagebox.showerror("Ошибка", "Коэффициент давления должен быть больше 0")
                 return
 
@@ -419,11 +428,30 @@ class SetupConfigDialog(ctk.CTkToplevel):
             if not self.data_columns:
                 messagebox.showerror("Ошибка", "Добавьте хотя бы один столбец данных")
                 return
+            column_names = [item["column"] for item in self.data_columns]
+            duplicate_names = sorted(
+                name for name in set(column_names) if column_names.count(name) > 1
+            )
+            if duplicate_names:
+                messagebox.showerror(
+                    "Ошибка",
+                    "Столбцы данных не должны повторяться: " + ", ".join(duplicate_names),
+                )
+                return
+            if self.time_column in column_names:
+                messagebox.showerror(
+                    "Ошибка",
+                    "Столбец времени нельзя одновременно использовать как столбец данных",
+                )
+                return
+
+            previous_current = self.setup_config.get_current_setup()
+            previous_current_id = previous_current.id if previous_current else None
 
             # Save
             if self.is_edit_mode:
                 # Update existing setup
-                self.setup_config.update_setup(
+                if not self.setup_config.update_setup(
                     self.edit_setup.id,
                     name=setup_name,
                     description=description,
@@ -433,10 +461,14 @@ class SetupConfigDialog(ctk.CTkToplevel):
                     water_volume=water_volume,
                     time_column=self.time_column,
                     data_columns=self.data_columns,
-                )
+                ):
+                    messagebox.showerror("Ошибка", "Редактируемая установка больше не существует")
+                    return
+                changed_setup_id = self.edit_setup.id
+                event_action = "updated"
             else:
                 # Create new setup
-                self.setup_config.create_setup(
+                created_setup = self.setup_config.create_setup(
                     name=setup_name,
                     description=description,
                     pressure_unit=pressure_unit,
@@ -446,31 +478,51 @@ class SetupConfigDialog(ctk.CTkToplevel):
                     time_column=self.time_column,
                     data_columns=self.data_columns,
                 )
+                changed_setup_id = created_setup.id
+                event_action = "created"
 
             # Publish event
-            self.event_bus.publish("setup:config_updated", None)
+            current_setup = self.setup_config.get_current_setup()
+            current_setup_id = current_setup.id if current_setup else None
+            self.event_bus.publish(
+                "setup:config_updated",
+                {
+                    "action": event_action,
+                    "setup_id": changed_setup_id,
+                    "affects_current": (
+                        current_setup_id == changed_setup_id
+                        or current_setup_id != previous_current_id
+                    ),
+                },
+            )
 
             action = "обновлены" if self.is_edit_mode else "созданы"
             messagebox.showinfo("Успех", f"Параметры установки {action}")
             self.destroy()
 
+        except OSError as error:
+            messagebox.showerror("Ошибка сохранения", str(error))
         except ValueError:
             messagebox.showerror("Ошибка", "Введите корректные числовые значения для объемов")
 
     def _resolve_pressure_unit_from_schema(self) -> str:
         """
         Resolve pressure unit from parsing schema.
-        Fallback order: pressure column unit -> existing setup value -> default kPa.
+        Fallback order: pressure column unit -> existing setup value -> default 0.1 бар.
         """
         # 1) Preferred: explicit pressure column by name
         for item in self.data_columns:
-            column = str(item.get("column", "")).strip().lower()
-            if column not in {"давление", "pressure"}:
+            column = str(item.get("column", "")).strip().casefold()
+            if "давлен" not in column and "pressure" not in column:
                 continue
             unit = str(item.get("unit", "")).strip()
             normalized = normalize_pressure_unit(unit)
             if normalized:
                 return normalized
+            if unit:
+                raise ValueError(
+                    f"Неизвестная единица давления '{unit}' для колонки '{item.get('column', '')}'"
+                )
 
         # 2) Fallback: any column that has a known pressure unit
         for item in self.data_columns:
@@ -485,7 +537,7 @@ class SetupConfigDialog(ctk.CTkToplevel):
             if existing:
                 return existing
 
-        return "кПа"
+        return "0.1 бар"
 
     def _delete_config(self):
         """Delete current configuration."""
@@ -498,7 +550,24 @@ class SetupConfigDialog(ctk.CTkToplevel):
         )
 
         if result:
-            self.setup_config.delete_setup(self.edit_setup.id)
-            self.event_bus.publish("setup:config_updated", None)
+            deleted_setup_id = self.edit_setup.id
+            current_setup = self.setup_config.get_current_setup()
+            was_current = current_setup is not None and current_setup.id == deleted_setup_id
+            try:
+                deleted = self.setup_config.delete_setup(deleted_setup_id)
+            except OSError as error:
+                messagebox.showerror("Ошибка сохранения", str(error))
+                return
+            if not deleted:
+                messagebox.showerror("Ошибка", "Удаляемая установка больше не существует")
+                return
+            self.event_bus.publish(
+                "setup:config_updated",
+                {
+                    "action": "deleted",
+                    "setup_id": deleted_setup_id,
+                    "affects_current": was_current,
+                },
+            )
             self.destroy()
             messagebox.showinfo("Успех", "Установка удалена")

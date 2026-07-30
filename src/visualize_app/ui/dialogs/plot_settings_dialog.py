@@ -24,6 +24,7 @@ class PlotSettingsDialog(ctk.CTkToplevel):
         self.result: Optional[PlotSettings] = None
         self.pressure_display_options = {
             "Как в установке": "setup",
+            "0.1 бар": "0.1 бар",
             "кПа": "кПа",
             "МПа": "МПа",
             "бар": "бар",

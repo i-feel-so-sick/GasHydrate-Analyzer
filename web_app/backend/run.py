@@ -27,8 +27,17 @@ def load_env_file(path: Path) -> None:
 def main() -> None:
     load_env_file(BACKEND_DIR / ".env")
 
-    host = os.getenv("HOST", "0.0.0.0")
-    port = int(os.getenv("PORT", "8000"))
+    # A local scientific UI should not become reachable from the whole LAN
+    # merely because the user started it without an .env file.  Deployments
+    # that need an external interface can still opt in with HOST=0.0.0.0.
+    host = os.getenv("HOST", "127.0.0.1")
+    raw_port = os.getenv("PORT", "8000")
+    try:
+        port = int(raw_port)
+    except ValueError as exc:
+        raise ValueError(f"PORT должен быть целым числом, получено {raw_port!r}") from exc
+    if not 1 <= port <= 65_535:
+        raise ValueError(f"PORT должен быть в диапазоне 1..65535, получено {port}")
     reload = os.getenv("RELOAD", "true").lower() in {"1", "true", "yes", "on"}
 
     uvicorn.run(

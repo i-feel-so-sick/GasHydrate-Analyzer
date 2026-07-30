@@ -3,6 +3,7 @@ Advanced plotting engine for experimental data visualization.
 """
 
 import logging
+import math
 from pathlib import Path
 from typing import Dict
 from typing import List
@@ -59,11 +60,19 @@ class PlotEngine:
         for spine in ax.spines.values():
             spine.set_color(grid_color)
 
+        for gridline in (*ax.get_xgridlines(), *ax.get_ygridlines()):
+            gridline.set_color(grid_color)
+
         if ax.legend_:
             ax.legend_.get_frame().set_facecolor(bg_color)
             ax.legend_.get_frame().set_edgecolor(grid_color)
             for text in ax.legend_.get_texts():
                 text.set_color(text_color)
+
+    def apply_theme_to_figure(self, figure: Figure) -> None:
+        """Apply the active theme to every axes in an existing figure."""
+        for ax in figure.get_axes():
+            self._apply_theme(figure, ax)
 
     def create_time_series_plot(
         self,
@@ -88,9 +97,15 @@ class PlotEngine:
         Returns:
             Matplotlib Figure object
         """
+        fig: Optional[Figure] = None
         try:
             s = settings or self.settings
-            fig, ax = plt.subplots(figsize=figsize, dpi=100)
+            # MainWindow can create one figure per signal. Using pyplot here
+            # would retain every one in its global registry until explicitly
+            # closed and triggers the "more than 20 figures" warning on wide
+            # datasets. An object-oriented Figure is owned solely by AppState.
+            fig = Figure(figsize=figsize, dpi=100)
+            ax = fig.subplots()
 
             df = data.to_dataframe()
 
@@ -117,7 +132,8 @@ class PlotEngine:
             if s.show_grid:
                 ax.grid(True, alpha=s.grid_alpha, linestyle="--")
 
-            ax.legend(loc="best", framealpha=0.9, fontsize=9)
+            if ax.lines:
+                ax.legend(loc="best", framealpha=0.9, fontsize=9)
 
             # Apply theme
             self._apply_theme(fig, ax)
@@ -131,6 +147,8 @@ class PlotEngine:
             return fig
 
         except Exception as e:
+            if fig is not None:
+                plt.close(fig)
             logger.error(f"Error creating time series plot: {e}", exc_info=True)
             raise
 
@@ -159,8 +177,10 @@ class PlotEngine:
         Returns:
             Matplotlib Figure object
         """
+        fig: Optional[Figure] = None
         try:
-            fig, ax = plt.subplots(figsize=figsize, dpi=100)
+            fig = Figure(figsize=figsize, dpi=100)
+            ax = fig.subplots()
 
             df = data.to_dataframe()
 
@@ -193,6 +213,8 @@ class PlotEngine:
             return fig
 
         except Exception as e:
+            if fig is not None:
+                plt.close(fig)
             logger.error(f"Error creating scatter plot: {e}", exc_info=True)
             raise
 
@@ -215,38 +237,25 @@ class PlotEngine:
         Returns:
             Matplotlib Figure object
         """
+        fig: Optional[Figure] = None
         try:
             s = settings or self.settings
             n_plots = len(plot_configs)
             if n_plots == 0:
                 raise ValueError("No plot configurations provided")
 
-            # Calculate subplot layout
-            if n_plots == 1:
-                rows, cols = 1, 1
-            elif n_plots == 2:
-                rows, cols = 1, 2
-            elif n_plots <= 4:
-                rows, cols = 2, 2
-            elif n_plots <= 6:
-                rows, cols = 2, 3
-            else:
-                rows, cols = 3, 3
+            # Keep all requested configurations. The previous fixed 3x3
+            # layout silently discarded every plot after the ninth one.
+            cols = min(3, n_plots)
+            rows = math.ceil(n_plots / cols)
 
-            fig, axes = plt.subplots(rows, cols, figsize=figsize, dpi=100)
+            fig = Figure(figsize=figsize, dpi=100)
+            axes = fig.subplots(rows, cols, squeeze=False).flatten()
 
             # Flatten axes for easier iteration
-            if n_plots == 1:
-                axes = [axes]
-            else:
-                axes = axes.flatten()
-
             df = data.to_dataframe()
 
             for idx, config in enumerate(plot_configs):
-                if idx >= len(axes):
-                    break
-
                 ax = axes[idx]
                 plot_type = config.get("type", "time_series")
 
@@ -287,7 +296,8 @@ class PlotEngine:
                     ax.grid(True, alpha=s.grid_alpha, linestyle="--")
 
                 if plot_type == "time_series":
-                    ax.legend(loc="best", fontsize=7)
+                    if ax.lines:
+                        ax.legend(loc="best", fontsize=7)
 
                 # Apply theme to each subplot
                 self._apply_theme(fig, ax)
@@ -304,6 +314,8 @@ class PlotEngine:
             return fig
 
         except Exception as e:
+            if fig is not None:
+                plt.close(fig)
             logger.error(f"Error creating multi-plot: {e}", exc_info=True)
             raise
 

@@ -1,13 +1,13 @@
 """
-Main ThermoViz application window.
+Главное окно приложения ThermoViz.
 
-Coordinates interactions between UI components, services, and application state.
-All UI components are created through specialized classes such as `TopBar`,
-`SidebarPanel`, and `PlotArea`. Inter-component communication is routed
-through `EventBus` to preserve loose coupling.
+Координирует взаимодействие между компонентами UI, сервисами и состоянием приложения.
+Все UI компоненты создаются через специализированные классы (TopBar, SidebarPanel, PlotArea).
+Коммуникация между компонентами происходит через EventBus для слабой связанности.
 """
 
 import logging
+import math
 from pathlib import Path
 from tkinter import filedialog
 from tkinter import messagebox
@@ -33,6 +33,9 @@ from visualize_app.services import ExcelParser
 from visualize_app.services import ExcelParserError
 from visualize_app.services import PlotEngine
 from visualize_app.services.solubility_engine import analyze_solubility
+from visualize_app.services.solubility_engine import liters_to_cubic_meters
+from visualize_app.services.solubility_plot_engine import apply_plot_settings
+from visualize_app.services.solubility_plot_engine import apply_plot_theme
 from visualize_app.services.solubility_plot_engine import create_accumulation_plot
 from visualize_app.services.solubility_plot_engine import create_pressure_plot
 from visualize_app.services.solubility_plot_engine import create_saturation_plot
@@ -53,6 +56,17 @@ from visualize_app.utils.setup_config import SetupConfigManager
 
 logger = logging.getLogger(__name__)
 
+SUPPORTED_DATA_SUFFIXES = {".xlsx", ".xls", ".xlsm", ".csv", ".txt"}
+MAX_DISPLAY_POINTS = 20_000
+MAX_SOLUBILITY_CALC_POINTS = 10_000
+MAX_CACHED_DATA_FIGURES = 8
+MAX_SUB_BAR_BUTTONS = 6
+
+
+def _looks_like_pressure_column(column: str) -> bool:
+    normalized = column.strip().casefold()
+    return "давлен" in normalized or "pressure" in normalized
+
 
 # Use TkinterDnD as base class if available, otherwise fallback to CTk
 if HAS_DND:
@@ -71,60 +85,63 @@ else:
 
 class MainWindow(BaseWindowClass):  # type: ignore[misc]
     """
-    Main ThermoViz application window.
+    Главное окно приложения ThermoViz.
 
-    Coordinates interactions between:
-    - UI components (`TopBar`, `SidebarPanel`, `PlotArea`)
-    - Services (`PlotEngine`, `ExcelParser`, `FileHistory`)
-    - Application state (`AppState`)
-    - Events (`EventBus`)
+    Координирует взаимодействие между:
+    - UI компонентами (TopBar, SidebarPanel, PlotArea)
+    - Сервисами (PlotEngine, ExcelParser, FileHistory)
+    - Состоянием приложения (AppState)
+    - Событиями (EventBus)
     """
 
     def __init__(self):
-        """Initialize the main application window."""
+        """Инициализация главного окна."""
         super().__init__()
 
         logger.info("Инициализация главного окна приложения")
 
-        # Initialize the application core.
+        # Инициализация ядра приложения
         self.app_state = AppState()
         self.event_bus = EventBus()
 
-        # Initialize service objects.
+        # Инициализация сервисов
         self.plot_engine = PlotEngine()
+        self.plot_engine.set_dark_mode(ThemeManager.is_dark())
         self.file_history = FileHistory()
         self.setup_config_manager = SetupConfigManager()
+        self._plot_data_cache: Optional[ExperimentalData] = None
 
-        # Configure the main window.
+        # Настройка окна
         self._setup_window()
 
-        # Create UI components.
+        # Создание компонентов UI
         self._build_ui()
 
-        # Register event handlers.
+        # Настройка обработчиков событий
         self._setup_event_handlers()
 
-        # Register keyboard shortcuts.
+        # Настройка горячих клавиш
         self._setup_keyboard_shortcuts()
 
-        # Configure drag and drop.
+        # Настройка drag & drop
         self._setup_drag_and_drop()
 
-        # Register the theme change callback.
+        # Регистрация callback для темы
         ThemeManager.register(self._on_theme_changed)
 
         logger.info("Главное окно успешно инициализировано")
 
     def _setup_window(self):
-        """Configure window size, title, and initial placement."""
+        """Настройка главного окна (размер, заголовок, позиция)."""
         self.title("ThermoViz - Визуализация теплофизических экспериментов")
         self.geometry("1500x950")
         self.configure(fg_color=COLORS["bg_dark"])
+        self.protocol("WM_DELETE_WINDOW", self._on_close)
 
-        # Center the window on the screen.
+        # Центрирование окна
         self.center_window()
 
-        # Configure the main window grid layout.
+        # Настройка grid layout для главного окна
         self.grid_rowconfigure(0, weight=0, minsize=0)  # TopBar
         self.grid_rowconfigure(1, weight=0, minsize=0)  # Sub-bar
         self.grid_rowconfigure(2, weight=1)  # Content area
@@ -134,7 +151,7 @@ class MainWindow(BaseWindowClass):  # type: ignore[misc]
         logger.debug("Окно настроено: размер 1500x950, позиция центрирована")
 
     def center_window(self):
-        """Center the window on the active screen."""
+        """Центрирование окна на экране."""
         self.update_idletasks()
         width = 1500
         height = 950
@@ -145,7 +162,7 @@ class MainWindow(BaseWindowClass):  # type: ignore[misc]
         self.geometry(f"{width}x{height}+{x}+{y}")
 
     def _build_ui(self):
-        """Create and place UI components in the grid layout."""
+        """Создание и размещение UI компонентов в grid layout."""
         logger.debug("Создание компонентов UI")
 
         # TopBar component
@@ -163,12 +180,12 @@ class MainWindow(BaseWindowClass):  # type: ignore[misc]
             on_zoom_out=self._zoom_out,
             on_theme_toggle=self._toggle_theme,
         )
-        # Pass main-tab switch callbacks to `TopBar`.
+        # Передаём колбэки для вкладок главного переключателя в TopBar
         self._active_main_tab = "data"
         top_bar_widget = self.top_bar.build()
         top_bar_widget.grid(row=0, column=0, columnspan=2, sticky="ew", padx=0, pady=0)
 
-        # Sub-bar: data/solubility selector plus plot buttons (row 1).
+        # ── Sub-bar: Данные/Растворимость + кнопки графиков (row 1) ──────
         self._sub_bar = ctk.CTkFrame(
             self,
             height=44,
@@ -183,7 +200,7 @@ class MainWindow(BaseWindowClass):  # type: ignore[misc]
             side="bottom", fill="x"
         )
 
-        # Left section: data / solubility switcher.
+        # Левая часть — переключатель Данные / Растворимость
         tab_section = ctk.CTkFrame(self._sub_bar, fg_color="transparent")
         tab_section.pack(side="left", padx=(12, 0), pady=6)
 
@@ -215,12 +232,12 @@ class MainWindow(BaseWindowClass):  # type: ignore[misc]
         )
         self._tab_sol_btn.pack(side="left")
 
-        # Vertical divider.
+        # Разделитель
         ctk.CTkFrame(self._sub_bar, width=1, fg_color=COLORS["border"]).pack(
             side="left", fill="y", padx=14, pady=8
         )
 
-        # Right section: per-plot buttons.
+        # Правая часть — кнопки конкретных графиков
         self._sub_bar_btn_row = ctk.CTkFrame(self._sub_bar, fg_color="transparent")
         self._sub_bar_btn_row.pack(side="left", pady=6)
 
@@ -231,13 +248,12 @@ class MainWindow(BaseWindowClass):  # type: ignore[misc]
         )
         # placeholder is invisible — only shown when needed
 
-        self._sub_bar_btns: dict = {}
+        # Храним кнопки для каждой вкладки отдельно
+        self._sub_bar_btns: dict = {}  # кнопки вкладки "data"
+        self._sub_bar_sol_btns: dict = {}  # кнопки вкладки "solubility"
+        self._sub_bar_data_menu: Optional[ctk.CTkOptionMenu] = None
 
-        # Store button collections separately for each main tab.
-        self._sub_bar_btns: dict = {}  # Buttons for the "data" tab.
-        self._sub_bar_sol_btns: dict = {}  # Buttons for the "solubility" tab.
-
-        # Register sub-bar event subscriptions.
+        # Подписки на события для sub-bar
         self.event_bus.subscribe("plot:generated", self._on_sub_bar_plots_generated)
         self.event_bus.subscribe("plot:switch", self._on_sub_bar_plot_switch)
         self.event_bus.subscribe("file:clear", self._on_sub_bar_cleared)
@@ -258,12 +274,12 @@ class MainWindow(BaseWindowClass):  # type: ignore[misc]
         sidebar_widget = self.sidebar.build()
         sidebar_widget.grid(row=2, column=0, sticky="nsw", padx=0, pady=0)
 
-        # PlotArea component for the data tab.
+        # PlotArea component (Данные tab)
         self.plot_area = PlotArea(parent=self, app_state=self.app_state, event_bus=self.event_bus)
         self._plot_area_widget = self.plot_area.build()
         self._plot_area_widget.grid(row=2, column=1, sticky="nsew", padx=(8, 12), pady=(8, 12))
 
-        # SolubilityTab component, hidden until the tab is activated.
+        # SolubilityTab component (hidden initially)
         self.solubility_tab = SolubilityTab(
             parent=self,
             app_state=self.app_state,
@@ -322,12 +338,22 @@ class MainWindow(BaseWindowClass):  # type: ignore[misc]
 
     def _refresh_sub_bar_buttons(self):
         """Show the right set of graph buttons for the active tab."""
+        self._sub_bar_placeholder.pack_forget()
         if self._active_main_tab == "data":
             for btn in self._sub_bar_sol_btns.values():
                 btn.pack_forget()
             current = self.app_state.current_plot
-            if self._sub_bar_btns:
-                self._sub_bar_placeholder.pack_forget()
+            if self._sub_bar_data_menu is not None:
+                if current in self.app_state.plot_order:
+                    self._sub_bar_data_menu.set(current)
+                self._sub_bar_data_menu.configure(
+                    fg_color=COLORS["bg_card"],
+                    button_color=COLORS["accent_primary"],
+                    button_hover_color=COLORS["accent_secondary"],
+                    text_color=COLORS["text_primary"],
+                )
+                self._sub_bar_data_menu.pack(side="left", padx=3)
+            elif self._sub_bar_btns:
                 for pid, btn in self._sub_bar_btns.items():
                     is_active = pid == current
                     btn.configure(
@@ -342,6 +368,8 @@ class MainWindow(BaseWindowClass):  # type: ignore[misc]
             else:
                 self._sub_bar_placeholder.pack(side="left", padx=4)
         else:
+            if self._sub_bar_data_menu is not None:
+                self._sub_bar_data_menu.pack_forget()
             for btn in self._sub_bar_btns.values():
                 btn.pack_forget()
             current = self.app_state.current_sol_plot
@@ -362,7 +390,7 @@ class MainWindow(BaseWindowClass):  # type: ignore[misc]
                 self._sub_bar_placeholder.pack(side="left", padx=4)
 
     def _setup_event_handlers(self):
-        """Subscribe to application events from `EventBus`."""
+        """Подписка на события из EventBus."""
         logger.debug("Настройка обработчиков событий")
 
         self.event_bus.subscribe("file:loaded", self._on_file_loaded)
@@ -371,45 +399,47 @@ class MainWindow(BaseWindowClass):  # type: ignore[misc]
         self.event_bus.subscribe("time_filter:changed", self._on_time_filter_changed)
         self.event_bus.subscribe("signal_downsample:changed", self._on_signal_downsample_changed)
         self.event_bus.subscribe("solubility:switch", self._on_sol_plot_switch)
+        self.event_bus.subscribe("setup:selected", self._on_setup_selected)
+        self.event_bus.subscribe("setup:config_updated", self._on_setup_config_updated)
 
         logger.debug("Обработчики событий настроены")
 
     def _setup_keyboard_shortcuts(self):
-        """Register keyboard shortcuts."""
+        """Настройка горячих клавиш."""
         logger.debug("Настройка горячих клавиш")
 
-        # File actions.
+        # Файл
         self.bind("<Control-o>", lambda e: self._select_file())
         self.bind("<Control-O>", lambda e: self._select_file())
         self.bind("<Control-s>", lambda e: self._save_plot())
         self.bind("<Control-S>", lambda e: self._save_plot())
 
-        # View actions.
+        # Вид
         self.bind("<Control-b>", lambda e: self._toggle_sidebar())
         self.bind("<Control-B>", lambda e: self._toggle_sidebar())
         self.bind("<Control-d>", lambda e: self._toggle_theme())
         self.bind("<Control-D>", lambda e: self._toggle_theme())
 
-        # Zoom controls.
+        # Масштаб
         self.bind("<Control-0>", lambda e: self._reset_zoom())
         self.bind("<Control-plus>", lambda e: self._zoom_in())
-        self.bind("<Control-equal>", lambda e: self._zoom_in())  # '=' without Shift on US layouts
+        self.bind("<Control-equal>", lambda e: self._zoom_in())  # = на клавиатуре без Shift
         self.bind("<Control-minus>", lambda e: self._zoom_out())
 
-        # Plot switching shortcuts (1-9).
+        # Переключение графиков (1-9)
         for idx in range(1, 10):
             self.bind(f"<Control-{idx}>", lambda e, i=idx - 1: self._switch_plot_by_index(i))
 
         logger.debug("Горячие клавиши настроены")
 
     def _setup_drag_and_drop(self):
-        """Configure file drag-and-drop support."""
+        """Настройка drag & drop для файлов."""
         if not HAS_DND:
             logger.debug("tkinterdnd2 не установлен, drag & drop недоступен")
             return
 
         try:
-            # Register the window as a file drop target.
+            # Регистрируем окно для приёма файлов
             self.drop_target_register(DND_FILES)
             self.dnd_bind("<<Drop>>", self._on_file_drop)
 
@@ -419,25 +449,33 @@ class MainWindow(BaseWindowClass):  # type: ignore[misc]
 
     def _on_file_drop(self, event):
         """
-        Handle a dropped file event.
+        Обработка события перетаскивания файла.
 
         Args:
-            event: Drop event carrying the file payload.
+            event: Событие с данными о файле
         """
-        # Extract the file path. Windows may wrap it in braces.
-        file_path = event.data.strip()
+        try:
+            dropped_paths = self.tk.splitlist(event.data)
+        except Exception as error:
+            logger.warning("Не удалось разобрать список перетащенных файлов: %s", error)
+            messagebox.showwarning("Ошибка", "Не удалось распознать путь к файлу")
+            return
+        if not dropped_paths:
+            return
+        if len(dropped_paths) > 1:
+            messagebox.showwarning(
+                "Несколько файлов",
+                "Можно загрузить только один файл за раз. Будет открыт первый.",
+            )
+        file_path = dropped_paths[0]
 
-        # Remove outer braces for Windows paths containing spaces.
-        if file_path.startswith("{") and file_path.endswith("}"):
-            file_path = file_path[1:-1]
-
-        # Validate the file extension before loading.
+        # Проверяем расширение
         path = Path(file_path)
-        if path.suffix.lower() not in [".xlsx", ".xls"]:
+        if path.suffix.lower() not in SUPPORTED_DATA_SUFFIXES:
             messagebox.showwarning(
                 "Неподдерживаемый формат",
-                f"Файл '{path.name}' не является Excel файлом.\n\n"
-                "Поддерживаемые форматы: .xlsx, .xls",
+                f"Файл '{path.name}' имеет неподдерживаемый формат.\n\n"
+                "Поддерживаемые форматы: .xlsx, .xls, .xlsm, .csv, .txt",
             )
             return
 
@@ -448,73 +486,123 @@ class MainWindow(BaseWindowClass):  # type: ignore[misc]
 
     def _on_file_loaded(self, data: ExperimentalData):
         """
-        Handle the `file:loaded` event.
+        Обработка события загрузки файла.
 
         Args:
-            data: Loaded experimental dataset.
+            data: Загруженные экспериментальные данные
         """
         logger.info(f"Обработка события загрузки файла: {data.size} точек данных")
 
-        # Generate primary data plots.
+        # Генерация графиков данных
         self._generate_plots()
 
-        # Compute and generate solubility plots.
+        # Расчёт и генерация графиков растворимости
         self._generate_solubility_plots()
 
-        # UI updates are driven by component event subscriptions.
+        # Обновление UI происходит автоматически через подписки компонентов на события
 
     def _on_plot_switch(self, plot_id: str):
         """
-        Handle the `plot:switch` event.
+        Обработка события переключения графика.
 
         Args:
-            plot_id: Plot identifier, typically the column name.
+            plot_id: Идентификатор графика (имя колонки)
         """
+        if plot_id not in self.app_state.plot_order:
+            logger.warning("Попытка переключиться на неизвестный график: %s", plot_id)
+            return
+
         logger.info(f"Переключение на график: {plot_id}")
 
-        # Update application state.
+        previous_plot = self.app_state.current_plot
         self.app_state.current_plot = plot_id
+        figure = self.app_state.figures.get(plot_id)
+        if figure is None:
+            try:
+                figure = self._create_data_plot_figure(plot_id)
+            except Exception as error:
+                self.app_state.current_plot = previous_plot
+                logger.exception("Не удалось лениво построить график %s", plot_id)
+                messagebox.showerror(
+                    "Ошибка",
+                    f"Не удалось создать график '{plot_id}':\n{error}",
+                )
+                self.event_bus.publish("plot:generated", self.app_state.figures)
+                return
+            self.app_state.figures[plot_id] = figure
+            self.plot_engine.current_figure = figure
+            self.event_bus.publish("plot:ready", plot_id)
+            self._evict_old_data_figures()
+        else:
+            # Dict insertion order doubles as a tiny LRU without introducing a
+            # second cache structure.
+            self.app_state.figures.pop(plot_id)
+            self.app_state.figures[plot_id] = figure
+            self.plot_engine.current_figure = figure
 
-        # `PlotArea` updates itself via its event subscription.
+        # PlotArea автоматически обновится через подписку на событие
+
+    def _on_setup_selected(self, _event) -> None:
+        """Discard data parsed under a different setup."""
+        self._invalidate_data_after_setup_change()
+
+    def _on_setup_config_updated(self, event) -> None:
+        """Discard data only when the current setup was changed or replaced."""
+        affects_current = not isinstance(event, dict) or bool(event.get("affects_current"))
+        if affects_current:
+            self._invalidate_data_after_setup_change()
+
+    def _invalidate_data_after_setup_change(self) -> None:
+        if self.app_state.current_data is None:
+            return
+        logger.info("Очистка данных: конфигурация установки изменилась")
+        self.app_state.clear_data()
+        self._plot_data_cache = None
+        self.plot_engine.current_figure = None
+        self.event_bus.publish("file:clear", None)
 
     def _on_settings_changed(self, settings: PlotSettings):
         """
-        Handle changes to plot settings.
+        Обработка события изменения настроек графиков.
 
         Args:
-            settings: Updated plot settings object.
+            settings: Новые настройки графиков
         """
         logger.info("Настройки графиков изменены, перегенерация графиков")
 
-        # Persist the new settings in application state.
+        # Обновление настроек в состоянии
         self.app_state.plot_settings = settings
 
-        # Regenerate plots using the updated settings.
+        # Перегенерация графиков с новыми настройками
         if self.app_state.current_data:
             self._generate_plots()
+        for figure in self.app_state.solubility_figures.values():
+            apply_plot_settings(figure, settings)
+        if self.solubility_tab.current_canvas:
+            self.solubility_tab.current_canvas.draw_idle()
 
     def _on_time_filter_changed(self, time_range):
         """
-        Handle updates to the time-range filter.
+        Обработка события изменения фильтра времени.
 
         Args:
-            time_range: `(start_time, end_time)` tuple in hours.
+            time_range: Кортеж (start_time, end_time) в часах
         """
         logger.info(f"Фильтр времени изменен: {time_range[0]:.1f} - {time_range[1]:.1f} ч")
 
-        # Persist the time filter in application state.
+        # Сохранение фильтра в состоянии
         self.app_state.time_filter = time_range
 
-        # Regenerate plots with the updated filter.
+        # Перегенерация графиков с новым фильтром
         if self.app_state.current_data:
             self._generate_plots()
 
     def _on_signal_downsample_changed(self, factor):
         """
-        Handle updates to the display downsampling factor.
+        Обработка события изменения коэффициента прореживания сигнала.
 
         Args:
-            factor: Integer factor where `1` disables downsampling.
+            factor: Целочисленный коэффициент (1 = без прореживания)
         """
         try:
             factor = max(1, int(factor))
@@ -529,29 +617,54 @@ class MainWindow(BaseWindowClass):  # type: ignore[misc]
             self._generate_plots()
 
     def _on_theme_changed(self):
-        """Handle a theme change event."""
+        """Обработка события смены темы."""
         logger.info("Тема изменена, обновление UI")
 
-        # Update the main window container.
+        # Обновление главного окна
         self.configure(fg_color=COLORS["bg_dark"])
+        self.plot_engine.set_dark_mode(ThemeManager.is_dark())
 
-        # Refresh all theme-aware child components.
+        # Existing figures are retained while switching themes, so re-theme
+        # them in place instead of leaving a bright canvas in the dark UI.
+        seen: set[int] = set()
+        solubility_figure_ids = {
+            id(figure) for figure in self.app_state.solubility_figures.values()
+        }
+        for figure in (
+            *self.app_state.figures.values(),
+            *self.app_state.solubility_figures.values(),
+        ):
+            if id(figure) in seen:
+                continue
+            seen.add(id(figure))
+            self.plot_engine.apply_theme_to_figure(figure)
+            if id(figure) in solubility_figure_ids:
+                apply_plot_theme(figure, ThemeManager.is_dark())
+
+        # Обновление всех компонентов
         self.top_bar.update_theme()
         self.sidebar.update_theme()
         self.plot_area.update_theme()
         self.solubility_tab.update_theme()
         self._sub_bar.configure(fg_color=COLORS["bg_secondary"])
         self._update_main_tab_buttons()
+        self._refresh_sub_bar_buttons()
+        for canvas in (self.plot_area.current_canvas, self.solubility_tab.current_canvas):
+            if canvas:
+                canvas.draw_idle()
 
     # ==================== Action Handlers (Callbacks) ====================
 
     def _select_file(self):
-        """Open the file picker and load the selected dataset."""
+        """Выбор файла через диалог и загрузка данных."""
         logger.debug("Открытие диалога выбора файла")
 
         file_path = filedialog.askopenfilename(
             title="Выберите файл с данными эксперимента",
-            filetypes=[("Excel файлы", "*.xlsx *.xls"), ("Все файлы", "*.*")],
+            filetypes=[
+                ("Таблицы", "*.xlsx *.xls *.xlsm *.csv *.txt"),
+                ("Все файлы", "*.*"),
+            ],
         )
 
         if file_path:
@@ -559,20 +672,34 @@ class MainWindow(BaseWindowClass):  # type: ignore[misc]
 
     def _load_file(self, file_path: Path):
         """
-        Load and parse an input file, then publish `file:loaded`.
+        Загрузка и парсинг файла, публикация события 'file:loaded'.
 
         Args:
-            file_path: Excel file path.
+            file_path: Путь к файлу Excel
         """
         logger.info(f"Загрузка файла: {file_path}")
 
         try:
+            if file_path.suffix.lower() not in SUPPORTED_DATA_SUFFIXES:
+                raise ExcelParserError(
+                    "Неподдерживаемый формат файла. Используйте .xlsx, .xls, .xlsm, .csv или .txt"
+                )
+            if not file_path.is_file():
+                raise ExcelParserError(f"Файл не найден: {file_path}")
+
             setup = self.setup_config_manager.get_current_setup()
             if setup is None:
                 messagebox.showwarning("Нет установки", "Сначала создайте и выберите установку.")
                 return
+            if not setup.is_configured():
+                messagebox.showwarning(
+                    "Установка не настроена",
+                    "Проверьте название, объёмы, единицу давления и схему "
+                    "столбцов выбранной установки.",
+                )
+                return
 
-            # Parse the selected file.
+            # Парсинг файла
             data = ExcelParser.parse_file(
                 file_path, time_column=setup.time_column, data_columns=setup.data_columns
             )
@@ -588,22 +715,30 @@ class MainWindow(BaseWindowClass):  # type: ignore[misc]
                     "Пропущены необязательные столбцы",
                     f"Следующие необязательные столбцы не найдены и были пропущены:\n{missing_optional}",
                 )
+            duplicate_time_rows_skipped = data.metadata.get("duplicate_time_rows_skipped", "0")
+            duplicate_note = ""
+            if duplicate_time_rows_skipped not in {"", "0"}:
+                duplicate_note = (
+                    "\nПовторяющихся строк времени пропущено: "
+                    f"{duplicate_time_rows_skipped} (оставлена первая строка)."
+                )
 
-            # Update application state.
-            self.app_state.current_data = data
-            self.app_state.current_file_path = file_path
+            # Обновление состояния
+            self.app_state.load_data(data, file_path)
+            self.plot_engine.current_figure = None
 
-            # Add the file to the recent-history list.
+            # Добавление в историю
             self.file_history.add(str(file_path))
 
-            # Publish the loaded-data event.
+            # Публикация события
             self.event_bus.publish("file:loaded", data)
 
             logger.info(f"Файл успешно загружен: {data.size} точек данных")
             messagebox.showinfo(
                 "Успех",
                 f"Файл успешно загружен!\n\nТочек данных: {data.size}\n"
-                f"Период: {data.hours[0]:.2f} - {data.hours[-1]:.2f} ч",
+                f"Период: {data.hours[0]:.2f} - {data.hours[-1]:.2f} ч"
+                f"{duplicate_note}",
             )
 
         except ExcelParserError as e:
@@ -614,7 +749,7 @@ class MainWindow(BaseWindowClass):  # type: ignore[misc]
             messagebox.showerror("Ошибка", f"Неожиданная ошибка при загрузке файла:\n{str(e)}")
 
     def _generate_plots(self):
-        """Generate all primary plots and publish `plot:generated`."""
+        """Prepare all signals and generate only the currently visible figure."""
         import matplotlib.pyplot as plt
 
         if not self.app_state.current_data:
@@ -623,66 +758,139 @@ class MainWindow(BaseWindowClass):  # type: ignore[misc]
 
         logger.info("Генерация графиков")
 
+        old_figures = list(self.app_state.figures.values())
+        figures = {}
         try:
-            # Close old figures to prevent memory leaks
-            for fig in self.app_state.figures.values():
-                plt.close(fig)
-
             data = self.app_state.current_data
             settings = self.app_state.plot_settings
-            figures = {}
             setup = self.setup_config_manager.get_current_setup()
             if not setup or not setup.data_columns:
                 logger.warning("Не настроены колонки данных для установки")
+                self._clear_data_plot_state(old_figures)
                 return
 
-            # Apply the time filter if configured.
+            # Применение фильтра времени если задан
             if self.app_state.time_filter:
                 start_time, end_time = self.app_state.time_filter
                 data = self._filter_data_by_time(data, start_time, end_time)
                 if data is None or data.size == 0:
                     logger.warning("После фильтрации не осталось данных")
+                    self._clear_data_plot_state(old_figures)
                     return
 
-            # Downsample the displayed signal if requested.
-            downsample_factor = max(1, int(getattr(self.app_state, "signal_downsample_factor", 1)))
-            if downsample_factor > 1:
-                data = self._downsample_data(data, downsample_factor)
+            # Прореживание сигнала (уменьшение частоты дискретизации отображения)
+            requested_factor = max(1, int(getattr(self.app_state, "signal_downsample_factor", 1)))
+            if requested_factor > 1:
+                data = self._downsample_data(data, requested_factor)
+            if data.size > MAX_DISPLAY_POINTS:
+                logger.info(
+                    "Автоматическое ограничение графиков: %s -> до %s точек с сохранением экстремумов",
+                    data.size,
+                    MAX_DISPLAY_POINTS,
+                )
 
-            # Convert pressure units for display output.
+            # Конвертация единиц давления для отображения на графиках
             data_for_plot = self._convert_pressure_units_for_plot(data, setup, settings)
 
-            plot_order = []
-            for column in data_for_plot.series.keys():
-                unit = data_for_plot.units.get(column, "").strip()
-                ylabel = f"{column} ({unit})" if unit else column
-                figures[column] = self.plot_engine.create_time_series_plot(
-                    data=data_for_plot,
-                    y_columns=[column],
-                    title=column,
-                    ylabel=ylabel,
-                    figsize=settings.figure_size,
-                    settings=settings,
+            self._plot_data_cache = data_for_plot
+            plot_order = list(data_for_plot.series)
+            current_plot = self.app_state.current_plot
+            if current_plot not in plot_order:
+                current_plot = plot_order[0] if plot_order else ""
+            if current_plot:
+                figures[current_plot] = self._create_data_plot_figure(
+                    current_plot,
+                    data_for_plot=data_for_plot,
                 )
-                plot_order.append(column)
 
-            # Update application state.
+            # Обновление состояния
             self.app_state.figures = figures
             self.app_state.plot_order = plot_order
-            if plot_order and self.app_state.current_plot not in plot_order:
-                self.app_state.current_plot = plot_order[0]
+            self.app_state.current_plot = current_plot
+            self.plot_engine.current_figure = (
+                figures.get(self.app_state.current_plot) if self.app_state.current_plot else None
+            )
 
-            # Publish the plot-generation event.
+            # Публикация события
             self.event_bus.publish("plot:generated", figures)
 
-            logger.info("Все графики успешно сгенерированы")
+            # The new figures are now displayed and owned by AppState. Only
+            # now is it safe to release the previous set.
+            for figure in old_figures:
+                plt.close(figure)
+
+            logger.info(
+                "Подготовлено %d сигналов; текущий график создан лениво",
+                len(plot_order),
+            )
 
         except Exception as e:
+            self._clear_data_plot_state([*figures.values(), *old_figures])
             logger.exception(f"Ошибка при генерации графиков: {e}")
             messagebox.showerror("Ошибка", f"Ошибка при создании графиков:\n{str(e)}")
 
+    def _clear_data_plot_state(self, figures_to_close=None):
+        """Clear chart state and canvas so an obsolete graph cannot remain visible."""
+        import matplotlib.pyplot as plt
+
+        figures = list(figures_to_close or self.app_state.figures.values())
+        self.app_state.figures = {}
+        self.app_state.plot_order = []
+        self.app_state.current_plot = ""
+        self._plot_data_cache = None
+        self.plot_engine.current_figure = None
+        self.event_bus.publish("plot:generated", {})
+
+        seen: set[int] = set()
+        for figure in figures:
+            if id(figure) in seen:
+                continue
+            seen.add(id(figure))
+            plt.close(figure)
+
+    def _create_data_plot_figure(
+        self,
+        column: str,
+        *,
+        data_for_plot: Optional[ExperimentalData] = None,
+    ):
+        """Create one data figure on demand from the prepared display dataset."""
+        prepared = data_for_plot or self._plot_data_cache
+        if prepared is None or column not in prepared.series:
+            raise ValueError("Подготовленные данные графика недоступны")
+        settings = self.app_state.plot_settings
+        unit = prepared.units.get(column, "").strip()
+        ylabel = f"{column} ({unit})" if unit else column
+        column_data = self._prepare_column_plot_data(prepared, column)
+        return self.plot_engine.create_time_series_plot(
+            data=column_data,
+            y_columns=[column],
+            title=column,
+            ylabel=ylabel,
+            figsize=settings.figure_size,
+            settings=settings,
+        )
+
+    def _evict_old_data_figures(self) -> None:
+        """Keep a bounded LRU of figures while retaining every signal in plot_order."""
+        import matplotlib.pyplot as plt
+
+        while len(self.app_state.figures) > MAX_CACHED_DATA_FIGURES:
+            evicted_id = next(
+                (
+                    plot_id
+                    for plot_id in self.app_state.figures
+                    if plot_id != self.app_state.current_plot
+                ),
+                None,
+            )
+            if evicted_id is None:
+                return
+            figure = self.app_state.figures.pop(evicted_id)
+            plt.close(figure)
+
     def _generate_solubility_plots(self):
-        """Compute solubility results and generate the three derived plots."""
+        """Расчёт растворимости CO₂ и генерация трёх графиков."""
         import matplotlib.pyplot as plt
 
         if not self.app_state.current_data:
@@ -690,39 +898,67 @@ class MainWindow(BaseWindowClass):  # type: ignore[misc]
 
         logger.info("Генерация графиков растворимости CO₂")
 
+        old_figures = list(self.app_state.solubility_figures.values())
+        figures = {}
         try:
-            # Close old figures
-            for fig in self.app_state.solubility_figures.values():
-                plt.close(fig)
-
             data = self.app_state.current_data
             settings = self.app_state.plot_settings
 
             setup = self.setup_config_manager.get_current_setup()
-            V_total = float(getattr(setup, "vessel_volume", 150.0) or 150.0) / 1e6  # mL -> m^3
-            V_water = float(getattr(setup, "water_volume", 100.0) or 100.0) / 1e6
-            m_water = V_water * 1000.0  # kg (water density is approximately 1 kg/L)
+            if setup is None:
+                raise ValueError("Не выбрана установка")
+            if data.size > MAX_SOLUBILITY_CALC_POINTS:
+                raise ValueError(
+                    "Расчёт растворимости пропущен: файл содержит "
+                    f"{data.size} строк при безопасном лимите "
+                    f"{MAX_SOLUBILITY_CALC_POINTS}. Сократите исходный файл; "
+                    "графическое прореживание нельзя применять к физическому расчёту."
+                )
+
+            # The parser may legitimately leave a pressure column unit blank
+            # and rely on the setup-wide unit.  Resolve it explicitly before
+            # the scientific engine so it cannot silently fall back to 0.1 bar.
+            resolved_units = data.units.copy()
+            for pressure_column in self._detect_pressure_columns(data, setup):
+                source_unit = self._get_pressure_source_unit(pressure_column, data, setup)
+                if source_unit:
+                    resolved_units[pressure_column] = source_unit
+            data_for_solubility = ExperimentalData(
+                hours=data.hours,
+                series=data.series,
+                units=resolved_units,
+                metadata=data.metadata.copy(),
+            )
+
+            # SetupConfig and its UI store volumes in litres.
+            V_total = liters_to_cubic_meters(setup.vessel_volume)
+            V_water = liters_to_cubic_meters(setup.water_volume)
+            m_water = V_water * 1000.0  # кг (плотность воды ~1 кг/л)
 
             result = analyze_solubility(
-                data,
+                data_for_solubility,
                 V_total=V_total,
                 V_water=V_water,
                 m_water=m_water,
+                pressure_coefficient=setup.pressure_coefficient,
             )
 
-            figures = {
-                "pressure": create_pressure_plot(result, settings),
-                "accumulation": create_accumulation_plot(result, settings),
-                "saturation": create_saturation_plot(result, settings),
-            }
+            figures["pressure"] = create_pressure_plot(result, settings)
+            figures["accumulation"] = create_accumulation_plot(result, settings)
+            figures["saturation"] = create_saturation_plot(result, settings)
+            for figure in figures.values():
+                self.plot_engine.apply_theme_to_figure(figure)
+                apply_plot_theme(figure, ThemeManager.is_dark())
             plot_order = ["pressure", "accumulation", "saturation"]
 
             self.app_state.solubility_figures = figures
             self.app_state.sol_plot_order = plot_order
-            if not self.app_state.current_sol_plot:
+            if self.app_state.current_sol_plot not in plot_order:
                 self.app_state.current_sol_plot = "pressure"
 
             self.event_bus.publish("solubility:ready", None)
+            for figure in old_figures:
+                plt.close(figure)
             logger.info(
                 "Графики растворимости сгенерированы (%d точек, %d подкачек)",
                 len(result.time_hours),
@@ -730,10 +966,22 @@ class MainWindow(BaseWindowClass):  # type: ignore[misc]
             )
 
         except Exception as e:
-            logger.warning("Не удалось рассчитать растворимость: %s", e)
+            # The old figures belong to a different calculation. Keeping them
+            # visible after an error is much worse than showing an explicit
+            # unavailable state because the chart looks valid but is stale.
+            for figure in (*figures.values(), *old_figures):
+                plt.close(figure)
+            self.app_state.solubility_figures = {}
+            self.app_state.sol_plot_order = []
+            self.app_state.current_sol_plot = ""
+            self.event_bus.publish("solubility:ready", str(e))
+            logger.warning("Не удалось рассчитать растворимость: %s", e, exc_info=True)
 
     def _on_sol_plot_switch(self, plot_id: str):
         """Handle solubility plot switch (update state, SolubilityTab handles display)."""
+        if plot_id not in self.app_state.solubility_figures:
+            logger.warning("Попытка переключиться на неизвестный график растворимости: %s", plot_id)
+            return
         self.app_state.current_sol_plot = plot_id
 
     def _convert_pressure_units_for_plot(
@@ -744,15 +992,22 @@ class MainWindow(BaseWindowClass):  # type: ignore[misc]
         if not pressure_columns:
             return data
 
-        coefficient = float(getattr(setup, "pressure_coefficient", 1.0) or 1.0)
+        try:
+            coefficient = float(getattr(setup, "pressure_coefficient", 1.0))
+        except (TypeError, ValueError) as exc:
+            raise ValueError("Коэффициент давления должен быть числом") from exc
+        if not math.isfinite(coefficient) or coefficient <= 0:
+            raise ValueError("Коэффициент давления должен быть больше 0")
 
-        target_setting = getattr(settings, "pressure_display_unit", "setup")
+        target_setting = getattr(settings, "pressure_display_unit", "бар")
         target_unit = normalize_pressure_unit(target_setting) if target_setting != "setup" else ""
         if target_setting != "setup" and not target_unit:
             logger.warning("Неизвестная единица отображения давления: %s", target_setting)
             return data
 
-        converted_series = {name: list(values) for name, values in data.series.items()}
+        # Reuse untouched series instead of duplicating every column merely to
+        # convert one pressure channel. Plotting treats the lists as read-only.
+        converted_series = dict(data.series)
         converted_units = data.units.copy()
         changed = False
 
@@ -804,8 +1059,7 @@ class MainWindow(BaseWindowClass):  # type: ignore[misc]
         """Detect pressure columns by schema unit and common column names."""
         pressure_columns: list[str] = []
         for column in data.series.keys():
-            column_name = column.strip().lower()
-            is_pressure_name = column_name in {"давление", "pressure"}
+            is_pressure_name = _looks_like_pressure_column(column)
             has_pressure_unit = bool(self._get_pressure_source_unit(column, data, setup))
 
             if is_pressure_name or has_pressure_unit:
@@ -817,46 +1071,61 @@ class MainWindow(BaseWindowClass):  # type: ignore[misc]
         self, column: str, data: ExperimentalData, setup: SetupConfig
     ) -> str:
         """Get source pressure unit for a specific column."""
-        parsed_unit = normalize_pressure_unit(data.units.get(column, ""))
+        raw_parsed_unit = str(data.units.get(column, "")).strip()
+        parsed_unit = normalize_pressure_unit(raw_parsed_unit)
         if parsed_unit:
             return parsed_unit
+
+        is_pressure_column = _looks_like_pressure_column(column)
+        if is_pressure_column and raw_parsed_unit:
+            raise ValueError(
+                f"Неизвестная единица давления '{raw_parsed_unit}' для колонки '{column}'"
+            )
 
         for item in setup.data_columns:
             configured_column = str(item.get("column", "")).strip()
             if configured_column != column:
                 continue
-            configured_unit = normalize_pressure_unit(item.get("unit", ""))
+            raw_configured_unit = str(item.get("unit", "")).strip()
+            configured_unit = normalize_pressure_unit(raw_configured_unit)
             if configured_unit:
                 return configured_unit
-            return ""  # Column found but not a pressure unit — don't fall through
+            if is_pressure_column and raw_configured_unit:
+                raise ValueError(
+                    f"Неизвестная единица давления '{raw_configured_unit}' для колонки '{column}'"
+                )
+            if not is_pressure_column:
+                return ""
+            break
 
-        setup_unit = normalize_pressure_unit(setup.pressure_unit)
-        return setup_unit
+        if is_pressure_column:
+            return normalize_pressure_unit(setup.pressure_unit)
+        return ""
 
     def _filter_data_by_time(
         self, data: ExperimentalData, start_time: float, end_time: float
     ) -> Optional[ExperimentalData]:
         """
-        Filter data to the requested time interval.
+        Фильтрация данных по временному диапазону.
 
         Args:
-            data: Source dataset.
-            start_time: Start time in hours.
-            end_time: End time in hours.
+            data: Исходные данные
+            start_time: Начальное время (часы)
+            end_time: Конечное время (часы)
 
         Returns:
-            Filtered dataset, or `None` when the interval contains no data.
+            Отфильтрованные данные или None если нет данных в диапазоне
         """
         import numpy as np
 
-        # Build the boolean mask for the selected interval.
+        # Находим индексы для фильтрации
         hours_array = np.array(data.hours)
         mask = (hours_array >= start_time) & (hours_array <= end_time)
 
         if not np.any(mask):
             return None
 
-        # Build a new dataset instance with the filtered slices.
+        # Создаём новый объект с отфильтрованными данными
         filtered_series = {}
         for name, values in data.series.items():
             filtered_series[name] = [values[i] for i in range(len(values)) if mask[i]]
@@ -873,22 +1142,51 @@ class MainWindow(BaseWindowClass):  # type: ignore[misc]
 
     def _downsample_data(self, data: ExperimentalData, factor: int) -> ExperimentalData:
         """
-        Downsample data for display by keeping every Nth sample.
+        Прореживание данных с сохранением локальных экстремумов всех сигналов.
 
         Args:
-            data: Source dataset.
-            factor: Downsampling factor. `1` leaves the data unchanged.
+            data: Исходные данные
+            factor: Коэффициент прореживания (1 = без изменений)
 
         Returns:
-            New dataset instance with reduced sampling density.
+            Новый объект данных с уменьшенной частотой дискретизации
         """
         factor = max(1, int(factor))
         if factor <= 1 or data.size <= 2:
             return data
 
-        indices = list(range(0, data.size, factor))
-        if indices and indices[-1] != data.size - 1:
-            indices.append(data.size - 1)
+        values_by_series = list(data.series.values())
+        series_count = len(values_by_series)
+        if series_count == 0:
+            return data
+        minimum_budget = 2 + 2 * series_count
+        target_points = max(
+            minimum_budget,
+            (data.size + factor - 1) // factor,
+        )
+        if data.size <= target_points:
+            return data
+
+        last_index = data.size - 1
+        interior_size = data.size - 2
+        bucket_count = max(1, (target_points - 2) // (2 * series_count))
+        selected_indices = {0, last_index}
+        for bucket in range(bucket_count):
+            start = 1 + bucket * interior_size // bucket_count
+            stop = 1 + (bucket + 1) * interior_size // bucket_count
+            if stop <= start:
+                continue
+            for values in values_by_series:
+                minimum = start
+                maximum = start
+                for index in range(start + 1, stop):
+                    if values[index] < values[minimum]:
+                        minimum = index
+                    if values[index] > values[maximum]:
+                        maximum = index
+                selected_indices.add(minimum)
+                selected_indices.add(maximum)
+        indices = sorted(selected_indices)
 
         downsampled_series = {
             name: [values[i] for i in indices] for name, values in data.series.items()
@@ -904,15 +1202,65 @@ class MainWindow(BaseWindowClass):  # type: ignore[misc]
         logger.debug("Прореживание данных: %s -> %s точек (x%s)", data.size, result.size, factor)
         return result
 
+    def _prepare_column_plot_data(self, data: ExperimentalData, column: str) -> ExperimentalData:
+        """Build a one-column plot view, preserving extrema on very large signals."""
+        import numpy as np
+
+        values = data.series[column]
+        if data.size <= MAX_DISPLAY_POINTS:
+            return ExperimentalData(
+                hours=data.hours,
+                series={column: values},
+                units={column: data.units.get(column, "")},
+                metadata=data.metadata.copy(),
+            )
+
+        numeric_values = np.asarray(values, dtype=float)
+        if numeric_values.ndim != 1 or len(numeric_values) != data.size:
+            raise ValueError(f"Некорректные данные для графика '{column}'")
+        if not np.all(np.isfinite(numeric_values)):
+            raise ValueError(f"График '{column}' содержит NaN или Inf")
+
+        # Two extrema per bucket plus both endpoints never exceed the budget.
+        bucket_count = max(1, (MAX_DISPLAY_POINTS - 2) // 2)
+        edges = np.linspace(1, data.size - 1, bucket_count + 1, dtype=int)
+        selected = {0, data.size - 1}
+        for start, end in zip(edges[:-1], edges[1:]):
+            if end <= start:
+                continue
+            bucket = numeric_values[start:end]
+            selected.add(start + int(np.argmin(bucket)))
+            selected.add(start + int(np.argmax(bucket)))
+
+        indices = sorted(selected)
+        return ExperimentalData(
+            hours=[data.hours[index] for index in indices],
+            series={column: [values[index] for index in indices]},
+            units={column: data.units.get(column, "")},
+            metadata=data.metadata.copy(),
+        )
+
     def _switch_plot_by_index(self, index: int):
         """Switch plot by index in current plot order."""
-        plot_order = self.app_state.plot_order
+        if self._active_main_tab == "solubility":
+            plot_order = self.app_state.sol_plot_order
+            event = "solubility:switch"
+        else:
+            plot_order = self.app_state.plot_order
+            event = "plot:switch"
         if 0 <= index < len(plot_order):
-            self.event_bus.publish("plot:switch", plot_order[index])
+            self.event_bus.publish(event, plot_order[index])
 
     def _save_plot(self):
-        """Save the currently selected plot to disk."""
-        if not self.app_state.current_plot_id or not self.app_state.figures:
+        """Сохранение текущего графика в файл."""
+        if self._active_main_tab == "solubility":
+            current_plot_id = self.app_state.current_sol_plot
+            figures = self.app_state.solubility_figures
+        else:
+            current_plot_id = self.app_state.current_plot_id
+            figures = self.app_state.figures
+
+        if not current_plot_id or not figures:
             logger.warning("Попытка сохранения графика без данных")
             messagebox.showwarning(
                 "Предупреждение", "Нет графика для сохранения. Сначала загрузите данные."
@@ -934,10 +1282,15 @@ class MainWindow(BaseWindowClass):  # type: ignore[misc]
 
         if file_path:
             try:
-                figure = self.app_state.figures.get(self.app_state.current_plot_id)
+                figure = figures.get(current_plot_id)
                 if figure:
                     dpi = self.app_state.plot_settings.export_dpi
-                    figure.savefig(file_path, dpi=dpi, bbox_inches="tight")
+                    figure.savefig(
+                        file_path,
+                        dpi=dpi,
+                        bbox_inches="tight",
+                        facecolor=figure.get_facecolor(),
+                    )
                     logger.info(f"График сохранен: {file_path}")
                     messagebox.showinfo("Успех", f"График успешно сохранен:\n{file_path}")
                 else:
@@ -949,10 +1302,10 @@ class MainWindow(BaseWindowClass):  # type: ignore[misc]
                 messagebox.showerror("Ошибка", f"Не удалось сохранить график:\n{str(e)}")
 
     def _clear_all(self):
-        """Clear all loaded data and publish `file:clear`."""
+        """Очистка всех данных, публикация события 'file:clear'."""
         logger.info("Очистка всех данных")
 
-        # Ask for confirmation before clearing non-empty state.
+        # Подтверждение от пользователя
         if self.app_state.current_data:
             response = messagebox.askyesno(
                 "Подтверждение",
@@ -963,16 +1316,26 @@ class MainWindow(BaseWindowClass):  # type: ignore[misc]
                 logger.debug("Очистка данных отменена пользователем")
                 return
 
-        # Clear application state.
+        # Очистка состояния
         self.app_state.clear_data()
+        self._plot_data_cache = None
+        self.plot_engine.current_figure = None
 
-        # Publish the clear event.
+        # Публикация события
         self.event_bus.publish("file:clear", None)
 
         logger.info("Все данные очищены")
 
+    def _on_close(self):
+        """Release callbacks, figures and event handlers before closing."""
+        ThemeManager.unregister(self._on_theme_changed)
+        self.app_state.close_figures()
+        self.plot_engine.current_figure = None
+        self.event_bus.clear()
+        self.destroy()
+
     def _show_plot_settings(self):
-        """Open the plot settings dialog."""
+        """Показ диалога настроек графиков."""
         logger.debug("Открытие диалога настроек графиков")
 
         PlotSettingsDialog(
@@ -980,7 +1343,7 @@ class MainWindow(BaseWindowClass):  # type: ignore[misc]
         )
 
     def _show_recent_files(self):
-        """Open the recent-files dialog."""
+        """Показ диалога истории файлов."""
         logger.debug("Открытие диалога истории файлов")
 
         recent_items = self.file_history.get_recent()
@@ -999,7 +1362,7 @@ class MainWindow(BaseWindowClass):  # type: ignore[misc]
         )
 
     def _add_new_setup(self):
-        """Open the dialog for creating a new setup configuration."""
+        """Добавление новой конфигурации установки."""
         logger.debug("Открытие диалога создания новой установки")
 
         SetupConfigDialog(
@@ -1011,10 +1374,10 @@ class MainWindow(BaseWindowClass):  # type: ignore[misc]
 
     def _edit_setup_config(self, setup: SetupConfig | None = None):
         """
-        Open the dialog for editing an existing setup configuration.
+        Редактирование существующей конфигурации установки.
 
         Args:
-            setup: Setup to edit, or `None` to edit the current one.
+            setup: Конфигурация для редактирования, или None для текущей
         """
         logger.debug("Открытие диалога редактирования установки")
 
@@ -1041,6 +1404,9 @@ class MainWindow(BaseWindowClass):  # type: ignore[misc]
         for btn in self._sub_bar_btns.values():
             btn.destroy()
         self._sub_bar_btns.clear()
+        if self._sub_bar_data_menu is not None:
+            self._sub_bar_data_menu.destroy()
+            self._sub_bar_data_menu = None
 
         if not plot_order:
             if self._active_main_tab == "data":
@@ -1048,7 +1414,27 @@ class MainWindow(BaseWindowClass):  # type: ignore[misc]
             return
 
         current = self.app_state.current_plot
+        if len(plot_order) > MAX_SUB_BAR_BUTTONS:
+            selected = current if current in plot_order else plot_order[0]
+            self._sub_bar_data_menu = ctk.CTkOptionMenu(
+                self._sub_bar_btn_row,
+                values=plot_order,
+                width=280,
+                height=32,
+                font=ctk.CTkFont(size=12),
+                dropdown_font=ctk.CTkFont(size=12),
+                fg_color=COLORS["bg_card"],
+                button_color=COLORS["accent_primary"],
+                button_hover_color=COLORS["accent_secondary"],
+                text_color=COLORS["text_primary"],
+                dynamic_resizing=False,
+                command=lambda pid: self.event_bus.publish("plot:switch", pid),
+            )
+            self._sub_bar_data_menu.set(selected)
+
         for plot_id in plot_order:
+            if self._sub_bar_data_menu is not None:
+                break
             is_active = plot_id == current
             btn = ctk.CTkButton(
                 self._sub_bar_btn_row,
@@ -1070,6 +1456,8 @@ class MainWindow(BaseWindowClass):  # type: ignore[misc]
 
     def _on_sub_bar_plot_switch(self, plot_id: str):
         """Update sub-bar button highlights."""
+        if self._sub_bar_data_menu is not None and plot_id in self.app_state.plot_order:
+            self._sub_bar_data_menu.set(plot_id)
         for pid, btn in self._sub_bar_btns.items():
             is_active = pid == plot_id
             btn.configure(
@@ -1084,6 +1472,9 @@ class MainWindow(BaseWindowClass):  # type: ignore[misc]
         for btn in self._sub_bar_btns.values():
             btn.destroy()
         self._sub_bar_btns.clear()
+        if self._sub_bar_data_menu is not None:
+            self._sub_bar_data_menu.destroy()
+            self._sub_bar_data_menu = None
         for btn in self._sub_bar_sol_btns.values():
             btn.destroy()
         self._sub_bar_sol_btns.clear()
@@ -1134,39 +1525,45 @@ class MainWindow(BaseWindowClass):  # type: ignore[misc]
             )
 
     def _toggle_sidebar(self):
-        """Toggle sidebar visibility."""
+        """Переключение видимости боковой панели."""
         logger.debug("Переключение видимости боковой панели")
 
-        # Delegate the action to the sidebar component.
+        # Делегирование компоненту
         self.sidebar.toggle_visibility()
 
     def _toggle_theme(self):
-        """Toggle the active application theme."""
+        """Переключение темы оформления."""
         logger.debug("Переключение темы")
 
-        # Delegate theme switching to `ThemeManager`.
-        # `ThemeManager.toggle()` triggers `_on_theme_changed` through registration.
+        # Переключение темы через ThemeManager
+        # ThemeManager.toggle() вызывает _on_theme_changed через register
         ThemeManager.toggle()
 
     # ==================== Zoom Functions ====================
 
     def _reset_zoom(self):
-        """Reset plot zoom to the default extent."""
+        """Сброс масштаба графика."""
         logger.debug("Сброс масштаба графика")
 
-        # Delegate zoom handling to `PlotArea`.
-        self.plot_area.reset_zoom()
+        if self._active_main_tab == "solubility":
+            self.solubility_tab.reset_zoom()
+        else:
+            self.plot_area.reset_zoom()
 
     def _zoom_in(self):
-        """Increase plot zoom."""
+        """Увеличение масштаба графика."""
         logger.debug("Увеличение масштаба")
 
-        # Delegate zoom handling to `PlotArea`.
-        self.plot_area.zoom_in()
+        if self._active_main_tab == "solubility":
+            self.solubility_tab.zoom_in()
+        else:
+            self.plot_area.zoom_in()
 
     def _zoom_out(self):
-        """Decrease plot zoom."""
+        """Уменьшение масштаба графика."""
         logger.debug("Уменьшение масштаба")
 
-        # Delegate zoom handling to `PlotArea`.
-        self.plot_area.zoom_out()
+        if self._active_main_tab == "solubility":
+            self.solubility_tab.zoom_out()
+        else:
+            self.plot_area.zoom_out()

@@ -8,6 +8,7 @@ and mouse wheel zoom / right-click pan are wired exactly as in PlotArea.
 """
 
 import logging
+import math
 import time
 
 import customtkinter as ctk
@@ -27,6 +28,11 @@ _SOL_PLOTS = [
     ("accumulation", "Накопление CO₂"),
     ("saturation", "Насыщение"),
 ]
+
+_DEFAULT_PLACEHOLDER = (
+    "Расчёт растворимости CO\u2082 ещё не выполнен.\n\n"
+    "Загрузите файл с данными — расчёт запустится автоматически."
+)
 
 
 class SolubilityTab(BaseComponent):
@@ -64,6 +70,7 @@ class SolubilityTab(BaseComponent):
         self.current_toolbar = None
         self.toolbar_container: ctk.CTkFrame | None = None
         self.zoom_controls: dict = {}
+        self._initial_axes_limits = []
 
         # Pan state (identical to PlotArea)
         self.pan_state = {
@@ -100,10 +107,7 @@ class SolubilityTab(BaseComponent):
         # Placeholder shown before first calculation
         self.placeholder = ctk.CTkLabel(
             self.canvas_frame,
-            text=(
-                "Расчёт растворимости CO\u2082 ещё не выполнен.\n\n"
-                "Загрузите файл с данными — расчёт запустится автоматически."
-            ),
+            text=_DEFAULT_PLACEHOLDER,
             font=ctk.CTkFont(size=15),
             text_color=COLORS["text_secondary"],
             justify="center",
@@ -124,8 +128,10 @@ class SolubilityTab(BaseComponent):
 
     def display_figure(self, figure):
         """Embed a matplotlib figure, replacing the previous one."""
-        if figure is None:
+        if figure is None or self.canvas_frame is None:
             return
+
+        self._cancel_pending_pan()
 
         # Hide placeholder
         if self.placeholder:
@@ -145,6 +151,7 @@ class SolubilityTab(BaseComponent):
 
         # Embed new figure
         self.current_canvas = FigureCanvasTkAgg(figure, master=self.canvas_frame)
+        self._remember_initial_limits(figure)
         self.current_canvas.draw()
         self.current_canvas.get_tk_widget().pack(fill="both", expand=True, padx=6, pady=6)
 
@@ -225,8 +232,11 @@ class SolubilityTab(BaseComponent):
 
         self._bind_mouse_events()
 
-    def show_placeholder(self):
-        """Restore the placeholder (called on file clear)."""
+    def show_placeholder(self, message: str | None = None):
+        """Restore the placeholder, optionally explaining a calculation error."""
+        self._cancel_pending_pan()
+        if self.canvas_frame is None:
+            return
         if self.current_toolbar:
             self.current_toolbar.destroy()
             self.current_toolbar = None
@@ -238,7 +248,9 @@ class SolubilityTab(BaseComponent):
                 w.destroy()
         self.current_canvas = None
         self.zoom_controls = {}
+        self._initial_axes_limits = []
         if self.placeholder and self.placeholder.winfo_exists():
+            self.placeholder.configure(text=message or _DEFAULT_PLACEHOLDER)
             self.placeholder.place(relx=0.5, rely=0.5, anchor="center")
         # Reset tab button highlights
         self._update_tab_buttons("")
@@ -286,8 +298,34 @@ class SolubilityTab(BaseComponent):
         w.bind("<B3-Motion>", self._pan_motion)
         w.bind("<ButtonRelease-3>", self._pan_end)
 
+    def _remember_initial_limits(self, figure):
+        """Keep stable reset limits even after switching away and back."""
+        axes = figure.get_axes()
+        limits = getattr(figure, "_thermoviz_initial_axes_limits", None)
+        if not isinstance(limits, tuple) or len(limits) != len(axes):
+            limits = tuple((ax.get_xlim(), ax.get_ylim()) for ax in axes)
+            setattr(figure, "_thermoviz_initial_axes_limits", limits)
+        self._initial_axes_limits = list(limits)
+
+    def _cancel_pending_pan(self):
+        """Cancel a delayed pan before replacing or destroying its canvas."""
+        pending = self.pan_state.get("pending_update")
+        if pending:
+            try:
+                self.parent.after_cancel(pending)
+            except Exception:
+                logger.debug("Pending pan callback was already cancelled", exc_info=True)
+        self.pan_state.update(
+            active=False,
+            pending_update=None,
+            accumulated_dx=0,
+            accumulated_dy=0,
+        )
+
     def _zoom(self, factor: float):
         if not self.current_canvas:
+            return
+        if not math.isfinite(factor) or factor <= 0:
             return
         for ax in self.current_canvas.figure.get_axes():
             xl, yl = ax.get_xlim(), ax.get_ylim()
@@ -305,14 +343,32 @@ class SolubilityTab(BaseComponent):
     def _reset_zoom(self):
         if not self.current_canvas:
             return
-        for ax in self.current_canvas.figure.get_axes():
-            ax.autoscale()
+        axes = self.current_canvas.figure.get_axes()
+        if len(self._initial_axes_limits) != len(axes):
+            self._remember_initial_limits(self.current_canvas.figure)
+        for ax, (xlim, ylim) in zip(axes, self._initial_axes_limits):
+            ax.set_xlim(xlim)
+            ax.set_ylim(ylim)
         self.current_canvas.draw()
 
+    def reset_zoom(self):
+        """Reset zoom on the visible solubility figure."""
+        self._reset_zoom()
+
+    def zoom_in(self):
+        """Zoom in on the visible solubility figure."""
+        self._zoom(1.2)
+
+    def zoom_out(self):
+        """Zoom out on the visible solubility figure."""
+        self._zoom(0.8)
+
     def _on_wheel(self, event):
-        if event.num == 5 or event.delta < 0:
+        button_number = getattr(event, "num", None)
+        wheel_delta = getattr(event, "delta", 0)
+        if button_number == 5 or wheel_delta < 0:
             self._zoom(0.9)
-        else:
+        elif button_number == 4 or wheel_delta > 0:
             self._zoom(1.1)
 
     def _pan_start(self, event):
@@ -379,7 +435,7 @@ class SolubilityTab(BaseComponent):
     # Event handlers
     # ------------------------------------------------------------------
 
-    def _on_solubility_ready(self, _data=None):
+    def _on_solubility_ready(self, error=None):
         """Show first plot when calculation finishes."""
         order = self.app_state.sol_plot_order
         if order:
@@ -390,9 +446,17 @@ class SolubilityTab(BaseComponent):
             fig = self.app_state.solubility_figures.get(first)
             if fig:
                 self.display_figure(fig)
+        else:
+            detail = str(error).strip() if error else ""
+            message = "Расчёт растворимости недоступен."
+            if detail:
+                message = f"{message}\n\n{detail}"
+            self.show_placeholder(message)
 
     def _on_sol_plot_switch(self, plot_id: str):
         """Handle tab switch event."""
+        if plot_id not in self.app_state.solubility_figures:
+            return
         self.app_state.current_sol_plot = plot_id
         self._update_tab_buttons(plot_id)
         fig = self.app_state.solubility_figures.get(plot_id)

@@ -8,7 +8,7 @@ export default defineConfig(({ mode }) => {
     plugins: [react()],
     server: {
       port: Number(env.VITE_DEV_PORT || 5173),
-      host: env.VITE_DEV_HOST || "0.0.0.0",
+      host: env.VITE_DEV_HOST || "127.0.0.1",
       proxy: {
         "/api": env.VITE_BACKEND_URL || "http://localhost:8000",
       },

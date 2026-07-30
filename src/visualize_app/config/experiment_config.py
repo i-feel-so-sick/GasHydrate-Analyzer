@@ -20,8 +20,8 @@ class ExperimentConfig:
             description="Экспериментальная установка для исследования теплообмена в горизонтальном теплообменнике",
             parameters={
                 "type": "heat_exchanger_a",
-                "volume": 10.0,  # liters
-                "pressure_range": (0, 300),  # kPa
+                "volume": 10.0,  # литры
+                "pressure_range": (0, 300),  # 0.1 бар
                 "temp_range": (-20, 100),  # °C
             },
         ),
@@ -61,7 +61,7 @@ class ExperimentConfig:
                     "x": "Часы",
                     "y": ["Давление"],
                     "title": "Изменение давления во времени",
-                    "ylabel": "Давление, кПа",
+                    "ylabel": "Давление, 0.1 бар",
                     "grid": True,
                 },
                 {
@@ -93,7 +93,7 @@ class ExperimentConfig:
                     "y": "Давление",
                     "title": "Зависимость давления от температуры газа",
                     "xlabel": "Температура газа, °C",
-                    "ylabel": "Давление, кПа",
+                    "ylabel": "Давление, 0.1 бар",
                 },
             ],
         ),
@@ -120,7 +120,7 @@ class ExperimentConfig:
                     "x": "Часы",
                     "y": ["Давление"],
                     "title": "Давление в системе",
-                    "ylabel": "Давление, кПа",
+                    "ylabel": "Давление, 0.1 бар",
                     "grid": True,
                 },
                 {

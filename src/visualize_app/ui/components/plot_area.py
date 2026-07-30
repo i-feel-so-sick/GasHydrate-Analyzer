@@ -3,6 +3,7 @@ Plot area component with canvas and zoom/pan controls.
 """
 
 import logging
+import math
 import time
 
 import customtkinter as ctk
@@ -37,6 +38,7 @@ class PlotArea(BaseComponent):
         self.current_toolbar = None
         self.toolbar_container = None
         self.zoom_controls = {}  # Store references for theme update
+        self._initial_axes_limits = []
 
         # Pan state with throttling
         self.pan_state = {
@@ -88,6 +90,7 @@ class PlotArea(BaseComponent):
         # Subscribe to events
         self.event_bus.subscribe("plot:switch", self._on_plot_switch)
         self.event_bus.subscribe("plot:generated", self._on_plots_generated)
+        self.event_bus.subscribe("plot:ready", self._on_plot_ready)
         self.event_bus.subscribe("file:clear", self._on_file_cleared)
 
         self.widget = self.plot_frame
@@ -95,8 +98,10 @@ class PlotArea(BaseComponent):
 
     def display_plot(self, figure):
         """Display a matplotlib figure."""
-        if not figure:
+        if figure is None or self.canvas_frame is None:
             return
+
+        self._cancel_pending_pan()
 
         # Hide placeholder
         if self.placeholder:
@@ -116,6 +121,7 @@ class PlotArea(BaseComponent):
 
         # Create canvas
         self.current_canvas = FigureCanvasTkAgg(figure, master=self.canvas_frame)
+        self._remember_initial_limits(figure)
         self.current_canvas.draw()
         self.current_canvas.get_tk_widget().pack(fill="both", expand=True, padx=6, pady=6)
 
@@ -216,9 +222,35 @@ class PlotArea(BaseComponent):
         canvas_widget.bind("<B3-Motion>", self._on_pan_motion_current)
         canvas_widget.bind("<ButtonRelease-3>", self._on_pan_end_current)
 
+    def _remember_initial_limits(self, figure):
+        """Keep stable reset limits even after switching away and back."""
+        axes = figure.get_axes()
+        limits = getattr(figure, "_thermoviz_initial_axes_limits", None)
+        if not isinstance(limits, tuple) or len(limits) != len(axes):
+            limits = tuple((ax.get_xlim(), ax.get_ylim()) for ax in axes)
+            setattr(figure, "_thermoviz_initial_axes_limits", limits)
+        self._initial_axes_limits = list(limits)
+
+    def _cancel_pending_pan(self):
+        """Cancel a delayed pan before replacing or destroying its canvas."""
+        pending = self.pan_state.get("pending_update")
+        if pending:
+            try:
+                self.parent.after_cancel(pending)
+            except Exception:
+                logger.debug("Pending pan callback was already cancelled", exc_info=True)
+        self.pan_state.update(
+            active=False,
+            pending_update=None,
+            accumulated_dx=0,
+            accumulated_dy=0,
+        )
+
     def _zoom_current(self, scale_factor: float):
         """Zoom current plot."""
         if not self.current_canvas:
+            return
+        if not math.isfinite(scale_factor) or scale_factor <= 0:
             return
         fig = self.current_canvas.figure
         for ax in fig.get_axes():
@@ -235,17 +267,23 @@ class PlotArea(BaseComponent):
         """Reset zoom on current plot."""
         if not self.current_canvas:
             return
-        for ax in self.current_canvas.figure.get_axes():
-            ax.autoscale()
+        axes = self.current_canvas.figure.get_axes()
+        if len(self._initial_axes_limits) != len(axes):
+            self._remember_initial_limits(self.current_canvas.figure)
+        for ax, (xlim, ylim) in zip(axes, self._initial_axes_limits):
+            ax.set_xlim(xlim)
+            ax.set_ylim(ylim)
         self.current_canvas.draw()
 
     def _on_mouse_wheel_current(self, event):
         """Handle mouse wheel zoom."""
         if not self.current_canvas:
             return
-        if event.num == 5 or event.delta < 0:
+        button_number = getattr(event, "num", None)
+        wheel_delta = getattr(event, "delta", 0)
+        if button_number == 5 or wheel_delta < 0:
             self._zoom_current(0.9)
-        elif event.num == 4 or event.delta > 0:
+        elif button_number == 4 or wheel_delta > 0:
             self._zoom_current(1.1)
 
     def _on_pan_start_current(self, event):
@@ -348,12 +386,16 @@ class PlotArea(BaseComponent):
 
     def show_placeholder(self):
         """Show placeholder text."""
+        self._cancel_pending_pan()
         self.current_canvas = None
         self.current_toolbar = None
         self.toolbar_container = None
         self.zoom_controls = {}
+        self._initial_axes_limits = []
 
         # Clear canvas
+        if self.canvas_frame is None or self.placeholder is None:
+            return
         for widget in self.canvas_frame.winfo_children():
             if widget != self.placeholder:
                 widget.destroy()
@@ -383,6 +425,13 @@ class PlotArea(BaseComponent):
         current_id = self.app_state.current_plot_id
         if current_id in self.app_state.figures:
             self.display_plot(self.app_state.figures[current_id])
+        else:
+            self.show_placeholder()
+
+    def _on_plot_ready(self, plot_id):
+        """Display a figure that MainWindow created lazily after a switch."""
+        if plot_id == self.app_state.current_plot_id and plot_id in self.app_state.figures:
+            self.display_plot(self.app_state.figures[plot_id])
 
     def _on_file_cleared(self, data):
         """Handle file cleared event."""

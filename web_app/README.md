@@ -249,6 +249,12 @@ Copy-Item .\web_app\backend\.env.example .\web_app\backend\.env
 - `HOST`
 - `PORT`
 - `RELOAD`
+- `CORS_ORIGINS` — список разрешённых frontend-origin через запятую
+
+Backend следует запускать одним worker. Токены между анализом файла и
+расчётом перехода хранятся в процесс-локальном ограниченном кэше; запуск
+нескольких Uvicorn/Gunicorn worker без sticky routing или общего Redis/storage
+может направить второй запрос в процесс, где токена нет.
 
 ### Frontend
 
