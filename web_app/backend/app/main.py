@@ -238,7 +238,7 @@ def analyze_file(
         return AnalysisResponse(
             filename=display_filename,
             metadata=metadata,
-            columns=displayed_data.get_column_names(),
+            columns=list(displayed_data.series),
             units=displayed_data.units,
             row_count=experimental_data.size,
             time_range={

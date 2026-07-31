@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import logging
+from collections.abc import Sequence
 from dataclasses import dataclass
 from dataclasses import field
 from typing import Any
@@ -63,10 +64,10 @@ def normalize_time_column(value: str | None) -> str:
 
 
 def normalize_data_columns(
-    columns: list[dict[str, Any]] | None,
+    columns: Sequence[dict[str, Any]] | None,
 ) -> list[dict[str, Any]]:
     """Normalize user-provided legacy column definitions."""
-    if not isinstance(columns, list):
+    if not isinstance(columns, Sequence) or isinstance(columns, (str, bytes)):
         return []
 
     normalized: list[dict[str, Any]] = []
