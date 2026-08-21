@@ -26,7 +26,6 @@ from app.schemas.common import ChartSpec
 from app.services.parsing.excel_parser import ExcelDataParser
 from app.services.parsing.parser import DataParser
 from app.services.parsing.parser import ParsedDataset
-from app.services.plotting.builder import MAX_CHART_POINTS
 from app.services.plotting.builder import resolve_chart_builder
 
 
@@ -101,16 +100,24 @@ class InstallationAnalysisService:
         builder = resolve_chart_builder(installation.key.value)
         charts = builder.build(dataset)
         warnings: list[str] = []
-        duplicate_time_rows_skipped = dataset.metadata.get("duplicate_time_rows_skipped", "0")
-        if duplicate_time_rows_skipped not in {"", "0"}:
+        duplicate_rows_merged = dataset.metadata.get("duplicate_time_rows_merged", "0")
+        duplicate_groups_merged = dataset.metadata.get("duplicate_timestamp_groups_merged", "0")
+        if duplicate_rows_merged not in {"", "0"}:
             warnings.append(
-                "Пропущены строки с повторяющимися временными метками: "
-                f"{duplicate_time_rows_skipped}. Для каждой метки оставлена первая строка."
+                "Объединены повторные строки с одинаковым временем: "
+                f"{duplicate_rows_merged} строк в {duplicate_groups_merged} группах. "
+                "Для каждого канала использовано последнее корректное значение."
             )
-        if dataset.size > MAX_CHART_POINTS:
+        subnormal_values_ignored = dataset.metadata.get("subnormal_sensor_values_ignored", "0")
+        incomplete_groups_dropped = dataset.metadata.get("incomplete_timestamp_groups_dropped", "0")
+        if subnormal_values_ignored not in {"", "0"} or incomplete_groups_dropped not in {
+            "",
+            "0",
+        }:
             warnings.append(
-                f"Для отображения каждый график прорежен до {MAX_CHART_POINTS:,} "
-                f"точек из {dataset.size:,}; расчёт и выбор времени используют полный набор."
+                "Проигнорированы служебные значения датчиков: "
+                f"{subnormal_values_ignored}; исключено неполных временных меток: "
+                f"{incomplete_groups_dropped}. Значения между метками не интерполировались."
             )
         return InstallationAnalysis(
             installation=installation,

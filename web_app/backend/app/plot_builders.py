@@ -95,18 +95,20 @@ def convert_pressure_for_display(
 
 
 def downsample_data(data: ExperimentalData, factor: int) -> ExperimentalData:
-    """Apply factor-based thinning without discarding narrow extrema."""
+    """Apply an explicitly requested factor-based thinning to displayed data."""
     factor = max(1, int(factor))
     if factor == 1 or not data.hours:
         return data
 
-    series_count = max(1, len(data.series))
-    minimum_extrema_budget = 2 + 2 * series_count
-    target_points = max(
-        minimum_extrema_budget,
-        (len(data.hours) + factor - 1) // factor,
+    indices = list(range(0, len(data.hours), factor))
+    if indices[-1] != len(data.hours) - 1:
+        indices.append(len(data.hours) - 1)
+    return ExperimentalData(
+        hours=[data.hours[index] for index in indices],
+        series={name: [values[index] for index in indices] for name, values in data.series.items()},
+        units=data.units.copy(),
+        metadata=data.metadata.copy(),
     )
-    return limit_data_points(data, target_points)
 
 
 def limit_data_points(data: ExperimentalData, max_points: int) -> ExperimentalData:
@@ -211,6 +213,12 @@ def build_data_charts(
 def build_solubility_charts(result: SolubilityResult) -> list[ChartSpec]:
     time_values = result.time_hours.tolist()
     injection_times = [float(result.time_hours[index]) for index in result.injection_indices]
+    injection_amounts = [
+        float(result.injected_mol[index])
+        if len(result.injected_mol) == len(result.time_hours)
+        else 0.0
+        for index in result.injection_indices
+    ]
     vlines = [
         {
             "type": "line",
@@ -236,22 +244,29 @@ def build_solubility_charts(result: SolubilityResult) -> list[ChartSpec]:
                 "name": "Давление",
                 "x": time_values,
                 "y": result.pressure_bar.tolist(),
+                "meta": {"quantity": "absolute_pressure"},
                 "line": {"width": 2.5, "color": "#3b82f6"},
                 "hovertemplate": "<b>Давление</b><br>Значение: %{y:.4f} бар<extra></extra>",
             },
             {
                 "type": "scattergl",
                 "mode": "markers",
-                "name": "Подкачка газа",
+                "name": "Детектированная подача",
                 "x": [float(result.time_hours[i]) for i in result.injection_indices],
                 "y": [float(result.pressure_bar[i]) for i in result.injection_indices],
+                "customdata": injection_amounts,
+                "meta": {"quantity": "detected_feed"},
                 "marker": {
                     "color": "#ef4444",
                     "size": 11,
                     "symbol": "triangle-up",
                     "line": {"width": 1.5, "color": "#7f1d1d"},
                 },
-                "hovertemplate": "<b>Подкачка</b><br>Значение: %{y:.4f} бар<extra></extra>",
+                "hovertemplate": (
+                    "<b>Детектированная подача</b><br>"
+                    "Давление: %{y:.4f} бар<br>"
+                    "Наблюдаемый Δn газовой фазы: %{customdata:.6f} моль<extra></extra>"
+                ),
             },
         ],
         layout=_base_layout(
@@ -264,7 +279,10 @@ def build_solubility_charts(result: SolubilityResult) -> list[ChartSpec]:
     accumulation_chart = ChartSpec(
         id="accumulation",
         title="Накопление CO₂",
-        description="Суммарное количество CO₂ в системе с учетом подкачек.",
+        description=(
+            "Оценочное накопление CO₂ при закрытом сосуде между подачами. "
+            "Точная масса поданного газа требует расходомера или взвешивания."
+        ),
         traces=[
             {
                 "type": "scattergl",
@@ -272,15 +290,18 @@ def build_solubility_charts(result: SolubilityResult) -> list[ChartSpec]:
                 "name": "Всего CO₂ в системе",
                 "x": time_values,
                 "y": result.total_mol.tolist(),
+                "meta": {"quantity": "estimated_total_inventory"},
                 "line": {"width": 2.5, "color": "#0f172a"},
                 "fill": "tozeroy",
                 "fillcolor": "rgba(59, 130, 246, 0.16)",
-                "hovertemplate": "<b>CO₂</b><br>Значение: %{y:.5f} моль<extra></extra>",
-            }
+                "hovertemplate": (
+                    "<b>Накопление CO₂</b><br>Значение: %{y:.6f} моль<extra></extra>"
+                ),
+            },
         ],
         layout=_base_layout(
             title="Накопление CO₂ в системе",
-            yaxis_title="Всего CO₂ (моль)",
+            yaxis_title="Количество CO₂ (моль)",
             shapes=vlines,
         ),
     )
@@ -288,14 +309,18 @@ def build_solubility_charts(result: SolubilityResult) -> list[ChartSpec]:
     saturation_chart = ChartSpec(
         id="saturation",
         title="Насыщение",
-        description="Степень насыщения раствора относительно предела растворимости.",
+        description=(
+            "Верхняя оценка: 100 × CO₂, отнесённый к раствору / равновесная "
+            "ёмкость чистой воды. Гидрат и раствор по одним P и T неразделимы."
+        ),
         traces=[
             {
                 "type": "scattergl",
                 "mode": "lines",
-                "name": "Степень насыщения",
+                "name": "Верхняя оценка насыщения",
                 "x": time_values,
                 "y": result.saturation_pct.tolist(),
+                "meta": {"quantity": "saturation_upper_bound"},
                 "line": {"width": 2.5, "color": "#06b6d4"},
                 "fill": "tozeroy",
                 "fillcolor": "rgba(34, 211, 238, 0.18)",
@@ -307,6 +332,7 @@ def build_solubility_charts(result: SolubilityResult) -> list[ChartSpec]:
                 "name": "100% насыщение",
                 "x": time_values,
                 "y": [100.0] * len(time_values),
+                "meta": {"quantity": "saturation_reference"},
                 "line": {"width": 2, "color": "#16a34a", "dash": "dash"},
                 "hoverinfo": "skip",
             },
@@ -333,12 +359,30 @@ def preview_rows(data: ExperimentalData, limit: int = 10) -> list[dict[str, floa
 
 
 def result_summary(result: SolubilityResult) -> dict[str, str]:
+    unresolved_final = float(result.unresolved_mol[-1]) if len(result.unresolved_mol) else 0.0
+    unresolved_peak = float(result.unresolved_mol.max()) if len(result.unresolved_mol) else 0.0
+    balance_error = (
+        float(abs(result.mass_balance_residual_mol).max())
+        if len(result.mass_balance_residual_mol)
+        else 0.0
+    )
+    detected_feed = float(result.injected_mol.sum()) if len(result.injected_mol) else 0.0
     return {
+        "co2_inventory_model": "closed_stage_pressure_jump_estimate",
+        "co2_gas_eos": "Peng-Robinson (pure CO2)",
+        "co2_solubility_model": "Henry + PR fugacity + Krichevsky-Kasarnovsky",
         "injection_count": str(len(result.injection_indices)),
         "pressure_min_bar": f"{float(result.pressure_bar.min()):.4f}",
         "pressure_max_bar": f"{float(result.pressure_bar.max()):.4f}",
         "saturation_peak_pct": f"{float(result.saturation_pct.max()):.2f}",
+        "saturation_upper_bound_peak_pct": f"{float(result.saturation_pct.max()):.2f}",
         "total_co2_final_mol": f"{float(result.total_mol[-1]):.6f}",
+        "detected_feed_co2_mol": f"{detected_feed:.6f}",
+        "gas_co2_final_mol": f"{float(result.gas_mol[-1]):.6f}",
+        "aqueous_co2_upper_bound_final_mol": (f"{float(result.aqueous_upper_bound_mol[-1]):.6f}"),
+        "unresolved_co2_final_mol": f"{unresolved_final:.6f}",
+        "unresolved_co2_peak_mol": f"{unresolved_peak:.6f}",
+        "mass_balance_error_max_abs_mol": f"{balance_error:.3e}",
     }
 
 

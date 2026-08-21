@@ -53,11 +53,6 @@ _DARK_AXIS = {
 
 _PRESSURE_DISPLAY_UNIT: Final[str] = "бар"
 
-# Full-resolution timestamps remain in the API response for marker selection,
-# while Plotly receives an extrema-preserving envelope of large series. This
-# prevents multi-channel installations from producing hundreds of MB of JSON.
-MAX_CHART_POINTS: Final[int] = 10_000
-
 
 @dataclass(frozen=True)
 class RoleChartConfig:
@@ -111,9 +106,8 @@ class RoleBasedChartBuilder(ChartBuilder):
 
     def build(self, dataset: ParsedDataset) -> list[ChartSpec]:
         specs: list[ChartSpec] = []
-        # ParsedDataset already owns immutable tuples.  Passing them through
-        # avoids duplicating several large arrays before the display sampler
-        # immediately reduces them to MAX_CHART_POINTS.
+        # ParsedDataset already owns immutable tuples, so pass full resolution
+        # through to the chart payload.
         hours = dataset.hours
         timestamps = dataset.timestamps_iso
         for config in self.charts:
@@ -162,7 +156,7 @@ def _make_timeseries_spec(
     Returns:
         Экземпляр :class:`ChartSpec`.
     """
-    display_indices = _extrema_downsample_indices(series_values, MAX_CHART_POINTS)
+    display_indices = list(range(len(series_values)))
     display_hours = [hours[index] for index in display_indices]
     display_timestamps = [timestamps_iso[index] for index in display_indices]
     sampled_values = [series_values[index] for index in display_indices]

@@ -19,6 +19,7 @@ from __future__ import annotations
 import logging
 import math
 from collections import Counter
+from collections.abc import Sequence
 from datetime import datetime
 from numbers import Integral
 from numbers import Real
@@ -34,6 +35,7 @@ from app.domain.pressure_units import normalize_pressure_unit
 from app.services.parsing.parser import DataParser
 from app.services.parsing.parser import ParsedDataset
 from app.services.parsing.parser import ParsedSeries
+from app.services.parsing.snapshot_merge import merge_timestamp_snapshots
 from app.services.parsing.table_reader import read_tabular_file
 from app.services.parsing.table_reader import read_tabular_header
 
@@ -209,25 +211,35 @@ class ExcelDataParser(DataParser):
 
         timestamps = self._parse_timestamps(cast(pd.Series, cleaned[resolved_time_column]))
         cleaned["_parsed_time"] = timestamps
+        # Validate every source update before consolidating equal timestamps;
+        # otherwise a malformed final update could be hidden by keep="first".
+        cleaned = self._normalize_numerics(cleaned, numeric_columns)
         try:
-            cleaned = cleaned.sort_values("_parsed_time", kind="mergesort")
+            cleaned, merge_stats = merge_timestamp_snapshots(
+                cleaned,
+                timestamp_column="_parsed_time",
+                numeric_columns=numeric_columns,
+            )
         except (TypeError, ValueError) as exc:
-            raise ExcelParseError(f"Не удалось упорядочить значения времени: {exc}") from exc
-
-        duplicate_mask = cleaned["_parsed_time"].duplicated(keep="first")
-        duplicate_time_rows_skipped = int(duplicate_mask.sum())
-        if duplicate_time_rows_skipped:
+            raise ExcelParseError(f"Не удалось объединить измерения по времени: {exc}") from exc
+        if cleaned.empty:
+            raise ExcelParseError("После объединения временных меток не осталось полных измерений")
+        if merge_stats.duplicate_rows_merged:
             logger.warning(
-                "Пропущено %d строк с повторяющимися timestamp в %s; "
-                "для каждого времени оставлена первая строка",
-                duplicate_time_rows_skipped,
+                "Объединено %d повторных строк в %d временных метках файла %s; "
+                "для каждого канала использовано последнее корректное значение",
+                merge_stats.duplicate_rows_merged,
+                merge_stats.duplicate_timestamp_groups,
                 file_path.name,
             )
-            cleaned = cleaned.loc[~duplicate_mask].copy()
-
-        # Validate only retained rows: a malformed value in a duplicate row
-        # that is intentionally ignored must not block opening the document.
-        cleaned = self._normalize_numerics(cleaned, numeric_columns)
+        if merge_stats.subnormal_values_ignored or merge_stats.incomplete_timestamp_groups_dropped:
+            logger.warning(
+                "Проигнорировано %d служебных float32-subnormal значений в %s; "
+                "исключено %d неполных временных меток",
+                merge_stats.subnormal_values_ignored,
+                file_path.name,
+                merge_stats.incomplete_timestamp_groups_dropped,
+            )
 
         timestamps = [_timestamp_to_datetime(value) for value in cleaned["_parsed_time"].tolist()]
         cleaned = cleaned.drop(columns=["_parsed_time"])
@@ -264,9 +276,9 @@ class ExcelDataParser(DataParser):
             "file_path": str(file_path),
             "total_rows": str(len(dataframe)),
             "valid_rows": str(len(cleaned)),
-            "duplicate_time_rows_skipped": str(duplicate_time_rows_skipped),
             "start_time": timestamps[0].strftime("%d.%m.%Y %H:%M:%S"),
             "end_time": timestamps[-1].strftime("%d.%m.%Y %H:%M:%S"),
+            **merge_stats.as_metadata(),
         }
 
         logger.info(
@@ -364,7 +376,7 @@ class ExcelDataParser(DataParser):
             column_to_role[column] = role
 
     @staticmethod
-    def _normalize_source_column_names(columns: list[object]) -> list[str]:
+    def _normalize_source_column_names(columns: Sequence[object]) -> list[str]:
         """Normalize the raw header before pandas can mangle duplicate names."""
         if not columns:
             raise ExcelParseError("Файл таблицы не содержит строки заголовков")
@@ -391,7 +403,7 @@ class ExcelDataParser(DataParser):
     def _normalize_column_names(
         dataframe: pd.DataFrame,
         *,
-        source_columns: list[object] | None = None,
+        source_columns: Sequence[object] | None = None,
     ) -> pd.DataFrame:
         raw_columns = list(dataframe.columns) if source_columns is None else source_columns
         if len(raw_columns) != len(dataframe.columns):
@@ -469,15 +481,8 @@ class ExcelDataParser(DataParser):
         """
         for column in dict.fromkeys(columns):
             if column in dataframe.columns:
-                source = dataframe[column]
+                source = cast(pd.Series, dataframe[column])
                 missing = source.isna()
-                if bool(missing.any()):
-                    position = int(missing.to_numpy().nonzero()[0][0])
-                    row_number = ExcelDataParser._source_row_number(source, position)
-                    raise ExcelParseError(
-                        f"Пустое числовое значение в колонке '{column}', строка {row_number}"
-                    )
-
                 normalized = (
                     source.astype("string")
                     .str.strip()
@@ -487,7 +492,7 @@ class ExcelDataParser(DataParser):
                     .str.replace(",", ".", regex=False)
                 )
                 converted = cast(pd.Series, pd.to_numeric(normalized, errors="coerce"))
-                invalid = converted.isna()
+                invalid = converted.isna() & ~missing
                 if invalid.any():
                     position = int(invalid.to_numpy().nonzero()[0][0])
                     row_number = ExcelDataParser._source_row_number(source, position)
@@ -496,9 +501,12 @@ class ExcelDataParser(DataParser):
                         f"{source.iloc[position]!r}"
                     )
 
-                finite = [math.isfinite(float(value)) for value in converted.tolist()]
-                if not all(finite):
-                    position = finite.index(False)
+                finite_or_missing = [
+                    bool(is_missing) or math.isfinite(float(value))
+                    for value, is_missing in zip(converted.tolist(), missing.tolist())
+                ]
+                if not all(finite_or_missing):
+                    position = finite_or_missing.index(False)
                     row_number = ExcelDataParser._source_row_number(source, position)
                     raise ExcelParseError(
                         f"NaN или бесконечность в колонке '{column}', строка {row_number}: "

@@ -7,15 +7,16 @@ from datetime import datetime
 from datetime import timedelta
 from io import BytesIO
 
-import app.main as main_module
 import pandas as pd
 import pytest
-from app.infrastructure.uploads import UploadValidationError
-from app.infrastructure.uploads import read_upload_limited
-from app.main import app
 from fastapi import UploadFile
 from fastapi.testclient import TestClient
 from httpx import Response
+
+import app.main as main_module
+from app.infrastructure.uploads import UploadValidationError
+from app.infrastructure.uploads import read_upload_limited
+from app.main import app
 
 
 def _csv_bytes(columns: dict[str, list[object]]) -> bytes:
@@ -103,6 +104,33 @@ def test_generic_analysis_survives_when_co2_columns_are_not_identifiable() -> No
     assert len(payload["data_charts"]) == 2
     assert payload["solubility_charts"] == []
     assert any("пропущен" in warning for warning in payload["warnings"])
+
+
+def test_analysis_reports_snapshot_merge_and_sentinel_filtering() -> None:
+    sentinel = 5.04467447156934e-44
+    content = _csv_bytes(
+        {
+            "Время": [
+                "01.01.2024 00:00:00",
+                "01.01.2024 00:00:00",
+                "01.01.2024 00:00:01",
+                "01.01.2024 00:00:02",
+            ],
+            "P": [sentinel, 100.0, sentinel, 99.0],
+        }
+    )
+    setup = _setup([{"column": "P", "unit": "0.1 бар", "required": True}])
+
+    response = _post_analyze(content, setup)
+
+    assert response.status_code == 200, response.text
+    payload = response.json()
+    assert payload["row_count"] == 2
+    assert payload["metadata"]["duplicate_time_rows_merged"] == "1"
+    assert payload["metadata"]["subnormal_sensor_values_ignored"] == "2"
+    assert payload["metadata"]["incomplete_timestamp_groups_dropped"] == "1"
+    assert any("последнее корректное значение" in warning for warning in payload["warnings"])
+    assert any("не интерполировались" in warning for warning in payload["warnings"])
 
 
 def test_pressure_coefficient_is_shared_by_data_and_solubility_charts() -> None:

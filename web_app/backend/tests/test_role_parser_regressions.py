@@ -8,6 +8,9 @@ from pathlib import Path
 
 import pandas as pd
 import pytest
+from fastapi.testclient import TestClient
+from pydantic import ValidationError as PydanticValidationError
+
 from app.api import analyze as analyze_api
 from app.api import transition as transition_api
 from app.domain.channel import ChannelRole
@@ -24,8 +27,7 @@ from app.schemas.transition import TransitionRequest
 from app.services.parsing import excel_parser as excel_parser_module
 from app.services.parsing.excel_parser import ExcelDataParser
 from app.services.parsing.excel_parser import ExcelParseError
-from fastapi.testclient import TestClient
-from pydantic import ValidationError as PydanticValidationError
+from app.services.parsing.legacy_parser import ExcelParser as LegacyExcelParser
 
 
 def _write_autoclave_csv(tmp_path: Path, *, pressure_final: str = "250") -> Path:
@@ -76,7 +78,7 @@ def test_parser_rejects_nat_timestamp(tmp_path: Path) -> None:
         _parse(path)
 
 
-def test_parser_skips_duplicate_timestamps_and_keeps_first_row(tmp_path: Path) -> None:
+def test_parser_merges_duplicate_timestamps_and_keeps_last_snapshot(tmp_path: Path) -> None:
     path = _write_autoclave_csv(tmp_path)
     dataframe = pd.read_csv(path, sep=";")
     dataframe.loc[1, "Время"] = dataframe.loc[0, "Время"]
@@ -85,8 +87,106 @@ def test_parser_skips_duplicate_timestamps_and_keeps_first_row(tmp_path: Path) -
     result = _parse(path)
 
     assert result.size == 1
-    assert result.require(ChannelRole.PRESSURE).values == (300.0,)
-    assert result.metadata["duplicate_time_rows_skipped"] == "1"
+    assert result.require(ChannelRole.PRESSURE).values == (250.0,)
+    assert result.metadata["duplicate_time_rows_merged"] == "1"
+    assert result.metadata["duplicate_timestamp_groups_merged"] == "1"
+
+
+def test_both_parsers_merge_event_driven_channel_updates_last_valid(
+    tmp_path: Path,
+) -> None:
+    sentinel = 5.04467447156934e-44
+    timestamps = [
+        "2024-01-01 00:00:00",
+        "2024-01-01 00:00:00",
+        "2024-01-01 00:00:00",
+        "2024-01-01 00:00:00",
+        "2024-01-01 00:00:01",
+    ]
+    dataframe = pd.DataFrame(
+        {
+            "Время": timestamps,
+            "Давление": [sentinel, 300.0, 300.0, 300.0, 290.0],
+            "ТемператураГаза": [sentinel, sentinel, 20.0, 20.0, 0.0],
+            "ТемператураЖидкости": [sentinel, sentinel, sentinel, 19.0, 18.0],
+        }
+    )
+    path = tmp_path / "event-snapshots.csv"
+    dataframe.to_csv(path, sep=";", index=False)
+
+    role_result = _parse(path)
+    legacy_result = LegacyExcelParser.parse_file(
+        path,
+        time_column="Время",
+        data_columns=[
+            {"column": "Давление", "unit": "0.1 бар", "required": True},
+            {"column": "ТемператураГаза", "unit": "°C", "required": True},
+            {"column": "ТемператураЖидкости", "unit": "°C", "required": True},
+        ],
+    )
+
+    assert role_result.require(ChannelRole.PRESSURE).values == pytest.approx((300.0, 290.0))
+    assert role_result.require(ChannelRole.GAS_TEMPERATURE).values == pytest.approx((20.0, 0.0))
+    assert role_result.require(ChannelRole.LIQUID_TEMPERATURE).values == pytest.approx((19.0, 18.0))
+    assert legacy_result.series["Давление"] == pytest.approx((300.0, 290.0))
+    assert legacy_result.series["ТемператураГаза"] == pytest.approx((20.0, 0.0))
+    assert legacy_result.series["ТемператураЖидкости"] == pytest.approx((19.0, 18.0))
+    for metadata in (role_result.metadata, legacy_result.metadata):
+        assert metadata["duplicate_time_rows_merged"] == "3"
+        assert metadata["duplicate_timestamp_groups_merged"] == "1"
+        assert metadata["subnormal_sensor_values_ignored"] == "6"
+        assert metadata["incomplete_timestamp_groups_dropped"] == "0"
+
+
+def test_both_parsers_drop_incomplete_sentinel_timestamp_without_filling(
+    tmp_path: Path,
+) -> None:
+    sentinel = 5.04467447156934e-44
+    dataframe = pd.DataFrame(
+        {
+            "Время": [
+                "2024-01-01 00:00:00",
+                "2024-01-01 00:00:01",
+                "2024-01-01 00:00:02",
+            ],
+            "Давление": [300.0, sentinel, 290.0],
+            "ТемператураГаза": [20.0, 20.0, 19.0],
+            "ТемператураЖидкости": [19.0, 19.0, 18.0],
+        }
+    )
+    path = tmp_path / "sentinel-gap.csv"
+    dataframe.to_csv(path, sep=";", index=False)
+
+    role_result = _parse(path)
+    legacy_result = LegacyExcelParser.parse_file(
+        path,
+        time_column="Время",
+        data_columns=[
+            {"column": "Давление", "unit": "0.1 бар", "required": True},
+            {"column": "ТемператураГаза", "unit": "°C", "required": True},
+            {"column": "ТемператураЖидкости", "unit": "°C", "required": True},
+        ],
+    )
+
+    assert role_result.hours == pytest.approx((0.0, 2.0 / 3600.0))
+    assert legacy_result.hours == pytest.approx((0.0, 2.0 / 3600.0))
+    assert role_result.require(ChannelRole.PRESSURE).values == pytest.approx((300.0, 290.0))
+    assert legacy_result.series["Давление"] == pytest.approx((300.0, 290.0))
+    for metadata in (role_result.metadata, legacy_result.metadata):
+        assert metadata["subnormal_sensor_values_ignored"] == "1"
+        assert metadata["incomplete_timestamp_groups_dropped"] == "1"
+
+
+def test_parser_does_not_hide_bad_numeric_in_later_duplicate(tmp_path: Path) -> None:
+    path = _write_autoclave_csv(tmp_path)
+    dataframe = pd.read_csv(path, sep=";")
+    dataframe.loc[1, "Время"] = dataframe.loc[0, "Время"]
+    dataframe["Давление"] = dataframe["Давление"].astype(object)
+    dataframe.loc[1, "Давление"] = "abc"
+    dataframe.to_csv(path, sep=";", index=False)
+
+    with pytest.raises(ExcelParseError, match="Давление.*строка 3.*abc"):
+        _parse(path)
 
 
 @pytest.mark.parametrize(

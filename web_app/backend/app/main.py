@@ -34,7 +34,7 @@ from app.plot_builders import build_data_charts
 from app.plot_builders import build_setup
 from app.plot_builders import build_solubility_charts
 from app.plot_builders import convert_pressure_for_display
-from app.plot_builders import limit_data_points
+from app.plot_builders import downsample_data
 from app.plot_builders import preview_rows
 from app.plot_builders import result_summary
 from app.schemas import AnalysisResponse
@@ -51,8 +51,6 @@ from app.services.solubility_engine import analyze_solubility
 
 logger = logging.getLogger(__name__)
 
-MAX_LEGACY_CHART_POINTS_PER_SERIES = 10_000
-MAX_LEGACY_TOTAL_CHART_POINTS = 100_000
 DEFAULT_CORS_ORIGINS = (
     "http://127.0.0.1:5173",
     "http://localhost:5173",
@@ -171,39 +169,41 @@ def analyze_file(
             time_column=normalize_time_column(setup_obj.time_column),
             data_columns=normalize_data_columns(setup_obj.data_columns),
         )
-        duplicate_time_rows_skipped = experimental_data.metadata.get(
-            "duplicate_time_rows_skipped", "0"
+        duplicate_rows_merged = experimental_data.metadata.get("duplicate_time_rows_merged", "0")
+        duplicate_groups_merged = experimental_data.metadata.get(
+            "duplicate_timestamp_groups_merged", "0"
         )
-        if duplicate_time_rows_skipped not in {"", "0"}:
+        if duplicate_rows_merged not in {"", "0"}:
             warnings.append(
-                "Пропущены строки с повторяющимися временными метками: "
-                f"{duplicate_time_rows_skipped}. Для каждой метки оставлена первая строка."
+                "Объединены повторные строки с одинаковым временем: "
+                f"{duplicate_rows_merged} строк в {duplicate_groups_merged} группах. "
+                "Для каждого канала использовано последнее корректное значение."
+            )
+        subnormal_values_ignored = experimental_data.metadata.get(
+            "subnormal_sensor_values_ignored", "0"
+        )
+        incomplete_groups_dropped = experimental_data.metadata.get(
+            "incomplete_timestamp_groups_dropped", "0"
+        )
+        if subnormal_values_ignored not in {"", "0"} or incomplete_groups_dropped not in {
+            "",
+            "0",
+        }:
+            warnings.append(
+                "Проигнорированы служебные значения датчиков: "
+                f"{subnormal_values_ignored}; исключено неполных временных меток: "
+                f"{incomplete_groups_dropped}. Значения между метками не интерполировались."
             )
 
         normalized_data = convert_pressure_for_display(
             experimental_data, setup_obj, plot_settings_payload
         )
-        series_count = max(1, len(normalized_data.series))
-        extrema_budget = 2 + 2 * series_count
-        chart_point_limit = min(
-            MAX_LEGACY_CHART_POINTS_PER_SERIES,
-            max(extrema_budget, MAX_LEGACY_TOTAL_CHART_POINTS // series_count),
-        )
         requested_factor = plot_settings_payload.signal_downsample_factor
-        requested_point_limit = normalized_data.size
-        if requested_factor > 1:
-            requested_point_limit = max(
-                extrema_budget,
-                (normalized_data.size + requested_factor - 1) // requested_factor,
-            )
-        final_point_limit = min(requested_point_limit, chart_point_limit)
-        displayed_data = limit_data_points(normalized_data, final_point_limit)
-        if chart_point_limit < requested_point_limit and normalized_data.size > chart_point_limit:
-            warnings.append(
-                "Для защиты интерфейса графики автоматически ограничены до "
-                f"{displayed_data.size} точек на сигнал "
-                f"(исходно {normalized_data.size}). Локальные минимумы и максимумы сохранены."
-            )
+        displayed_data = (
+            downsample_data(normalized_data, requested_factor)
+            if requested_factor > 1
+            else normalized_data
+        )
 
         vessel_volume_m3 = float(setup_payload.vessel_volume_ml) / 1_000_000.0
         water_volume_m3 = float(setup_payload.water_volume_ml) / 1_000_000.0

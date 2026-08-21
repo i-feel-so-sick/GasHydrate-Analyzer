@@ -15,8 +15,9 @@ import json
 from pathlib import Path
 
 import pytest
-from app.main import app
 from fastapi.testclient import TestClient
+
+from app.main import app
 
 
 def _post_analyze(client: TestClient, file_path: Path, request: dict) -> object:
@@ -69,6 +70,42 @@ def test_analyze_returns_reusable_file_token(autoclave_xlsx: Path) -> None:
     data = response.json()
     assert isinstance(data["file_token"], str)
     assert len(data["file_token"]) >= 16
+
+
+def test_analyze_reports_merged_snapshots_and_unfilled_sensor_gap(
+    autoclave_xlsx: Path,
+) -> None:
+    import pandas as pd
+
+    sentinel = 5.04467447156934e-44
+    dataframe = pd.DataFrame(
+        {
+            "Время": [
+                "01.01.2024 00:00:00",
+                "01.01.2024 00:00:00",
+                "01.01.2024 00:00:01",
+                "01.01.2024 00:00:02",
+            ],
+            "Давление": [sentinel, 300.0, sentinel, 290.0],
+            "ТемператураГаза": [sentinel, 20.0, 20.0, 19.0],
+            "ТемператураЖидкости": [sentinel, 19.0, 19.0, 18.0],
+        }
+    )
+    path = autoclave_xlsx.with_name("snapshot-quality.xlsx")
+    dataframe.to_excel(path, index=False)
+
+    with TestClient(app) as client:
+        response = _post_analyze(client, path, {"installation": "autoclave"})
+
+    assert response.status_code == 200, response.text
+    data = response.json()
+    assert data["row_count"] == 2
+    assert data["hours"] == pytest.approx([0.0, 2.0 / 3600.0])
+    assert data["metadata"]["duplicate_time_rows_merged"] == "1"
+    assert data["metadata"]["subnormal_sensor_values_ignored"] == "4"
+    assert data["metadata"]["incomplete_timestamp_groups_dropped"] == "1"
+    assert any("последнее корректное значение" in warning for warning in data["warnings"])
+    assert any("не интерполировались" in warning for warning in data["warnings"])
 
 
 def test_analyze_rejects_unknown_installation(autoclave_xlsx: Path) -> None:

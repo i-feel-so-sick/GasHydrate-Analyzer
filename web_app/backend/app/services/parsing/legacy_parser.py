@@ -20,6 +20,8 @@ import pandas as pd
 from app.domain.legacy_data import ExperimentalData
 from app.domain.legacy_data import normalize_data_columns
 from app.domain.legacy_data import normalize_time_column
+from app.services.parsing.snapshot_merge import SnapshotMergeStats
+from app.services.parsing.snapshot_merge import merge_timestamp_snapshots
 
 logger = logging.getLogger(__name__)
 
@@ -125,8 +127,12 @@ class ExcelParser:
                     f"Отсутствуют обязательные колонки: {', '.join(missing_columns)}"
                 )
 
-            # Clean data - remove rows with NaN in critical columns
-            df_clean = df.dropna(subset=required_columns)
+            # Keep partial measurement rows until equal timestamps have been
+            # merged.  The logger writes one full snapshot after every channel
+            # update, so two rows from the same second can complement each
+            # other.  Only a missing timestamp is unusable at this stage.
+            timestamp_columns = [time_column] if time_column else []
+            df_clean = df.dropna(subset=timestamp_columns)
 
             if len(df_clean) == 0:
                 raise ExcelParserError("Нет корректных данных после очистки")
@@ -136,24 +142,46 @@ class ExcelParser:
             # Ensure df_clean is a standalone copy to avoid SettingWithCopyWarning
             df_clean = df_clean.copy()
 
-            # Parse timestamp and convert to hours
-            duplicate_time_rows_skipped = 0
+            available_data_columns = [
+                item["column"] for item in data_columns if item["column"] in df_clean.columns
+            ]
+            numeric_columns = list(available_data_columns)
+            df_clean = ExcelParser._convert_numeric_columns(df_clean, numeric_columns)
+
+            # Parse timestamps and consolidate event-driven snapshots.  Values
+            # from different timestamps are never carried forward.
+            merge_stats = SnapshotMergeStats()
             if time_column and time_column in df_clean.columns:
                 timestamps = ExcelParser._parse_timestamps(cast(pd.Series, df_clean[time_column]))
-
-                # Ensure timestamps are monotonic by sorting rows
                 df_clean["_parsed_time"] = pd.to_datetime(timestamps)
-                df_clean = df_clean.sort_values("_parsed_time", kind="stable")
-                duplicate_mask = df_clean["_parsed_time"].duplicated(keep="first")
-                duplicate_time_rows_skipped = int(duplicate_mask.sum())
-                if duplicate_time_rows_skipped:
+                df_clean, merge_stats = merge_timestamp_snapshots(
+                    df_clean,
+                    timestamp_column="_parsed_time",
+                    numeric_columns=numeric_columns,
+                )
+                if df_clean.empty:
+                    raise ExcelParserError(
+                        "После объединения временных меток не осталось полных измерений"
+                    )
+                if merge_stats.duplicate_rows_merged:
                     logger.warning(
-                        "Skipped %d rows with duplicate timestamps in %s; "
-                        "kept the first row for each timestamp",
-                        duplicate_time_rows_skipped,
+                        "Merged %d duplicate rows across %d timestamps in %s; "
+                        "used the last valid value of each channel",
+                        merge_stats.duplicate_rows_merged,
+                        merge_stats.duplicate_timestamp_groups,
                         file_path.name,
                     )
-                    df_clean = df_clean.loc[~duplicate_mask].copy()
+                if (
+                    merge_stats.subnormal_values_ignored
+                    or merge_stats.incomplete_timestamp_groups_dropped
+                ):
+                    logger.warning(
+                        "Ignored %d float32-subnormal logger sentinel values in %s; "
+                        "dropped %d incomplete timestamps",
+                        merge_stats.subnormal_values_ignored,
+                        file_path.name,
+                        merge_stats.incomplete_timestamp_groups_dropped,
+                    )
                 timestamps = df_clean["_parsed_time"].tolist()
                 df_clean = df_clean.drop(columns=["_parsed_time"])
 
@@ -164,13 +192,6 @@ class ExcelParser:
                 hours = list(range(len(df_clean)))
                 timestamps = []
                 time_source = "index"
-
-            # Convert comma to dot for numerical columns and convert to float
-            available_data_columns = [
-                item["column"] for item in data_columns if item["column"] in df_clean.columns
-            ]
-            numeric_columns = list(available_data_columns)
-            df_clean = ExcelParser._convert_numeric_columns(df_clean, numeric_columns)
 
             # Extract numerical data
             series: Dict[str, List[float]] = {}
@@ -196,10 +217,10 @@ class ExcelParser:
                     "total_rows": str(len(df)),
                     "valid_rows": str(len(df_clean)),
                     "time_source": time_source,
-                    "duplicate_time_rows_skipped": str(duplicate_time_rows_skipped),
                     "missing_optional_columns": ", ".join(missing_optional_columns),
                     "start_time": timestamps[0].strftime("%d.%m.%Y %H:%M:%S") if timestamps else "",
                     "end_time": timestamps[-1].strftime("%d.%m.%Y %H:%M:%S") if timestamps else "",
+                    **merge_stats.as_metadata(),
                 },
             )
 
@@ -550,19 +571,33 @@ class ExcelParser:
 
         for col in columns:
             if col in df.columns:
+                source = df[col]
+                missing = source.isna()
                 normalized = (
-                    df[col]
-                    .astype(str)
+                    source.astype("string")
+                    .str.strip()
                     .str.replace("\u00a0", "", regex=False)
+                    .str.replace("\u202f", "", regex=False)
                     .str.replace(" ", "", regex=False)
                     .str.replace(",", ".", regex=False)
                 )
                 converted = pd.to_numeric(normalized, errors="coerce")
-                finite = np.isfinite(converted.to_numpy(dtype=float))
-                if not bool(finite.all()):
-                    position = int(np.flatnonzero(~finite)[0])
+                invalid = converted.isna() & ~missing
+                if bool(invalid.any()):
+                    position = int(np.flatnonzero(invalid.to_numpy(dtype=bool))[0])
                     row_label: Any = df.index[position]
-                    raw_value = df[col].iloc[position]
+                    raw_value = source.iloc[position]
+                    row_number = ExcelParser._excel_row_number(row_label, position)
+                    raise ExcelParserError(
+                        f"Некорректное число в колонке '{col}', строка {row_number}: {raw_value!r}"
+                    )
+                finite_or_missing = np.isfinite(converted.to_numpy(dtype=float)) | missing.to_numpy(
+                    dtype=bool
+                )
+                if not bool(finite_or_missing.all()):
+                    position = int(np.flatnonzero(~finite_or_missing)[0])
+                    row_label = df.index[position]
+                    raw_value = source.iloc[position]
                     row_number = ExcelParser._excel_row_number(row_label, position)
                     raise ExcelParserError(
                         f"Некорректное число в колонке '{col}', строка {row_number}: {raw_value!r}"

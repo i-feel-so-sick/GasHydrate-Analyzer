@@ -57,8 +57,6 @@ from visualize_app.utils.setup_config import SetupConfigManager
 logger = logging.getLogger(__name__)
 
 SUPPORTED_DATA_SUFFIXES = {".xlsx", ".xls", ".xlsm", ".csv", ".txt"}
-MAX_DISPLAY_POINTS = 20_000
-MAX_SOLUBILITY_CALC_POINTS = 10_000
 MAX_CACHED_DATA_FIGURES = 8
 MAX_SUB_BAR_BUTTONS = 6
 
@@ -782,13 +780,6 @@ class MainWindow(BaseWindowClass):  # type: ignore[misc]
             requested_factor = max(1, int(getattr(self.app_state, "signal_downsample_factor", 1)))
             if requested_factor > 1:
                 data = self._downsample_data(data, requested_factor)
-            if data.size > MAX_DISPLAY_POINTS:
-                logger.info(
-                    "Автоматическое ограничение графиков: %s -> до %s точек с сохранением экстремумов",
-                    data.size,
-                    MAX_DISPLAY_POINTS,
-                )
-
             # Конвертация единиц давления для отображения на графиках
             data_for_plot = self._convert_pressure_units_for_plot(data, setup, settings)
 
@@ -907,14 +898,6 @@ class MainWindow(BaseWindowClass):  # type: ignore[misc]
             setup = self.setup_config_manager.get_current_setup()
             if setup is None:
                 raise ValueError("Не выбрана установка")
-            if data.size > MAX_SOLUBILITY_CALC_POINTS:
-                raise ValueError(
-                    "Расчёт растворимости пропущен: файл содержит "
-                    f"{data.size} строк при безопасном лимите "
-                    f"{MAX_SOLUBILITY_CALC_POINTS}. Сократите исходный файл; "
-                    "графическое прореживание нельзя применять к физическому расчёту."
-                )
-
             # The parser may legitimately leave a pressure column unit blank
             # and rely on the setup-wide unit.  Resolve it explicitly before
             # the scientific engine so it cannot silently fall back to 0.1 bar.
@@ -1203,39 +1186,10 @@ class MainWindow(BaseWindowClass):  # type: ignore[misc]
         return result
 
     def _prepare_column_plot_data(self, data: ExperimentalData, column: str) -> ExperimentalData:
-        """Build a one-column plot view, preserving extrema on very large signals."""
-        import numpy as np
-
-        values = data.series[column]
-        if data.size <= MAX_DISPLAY_POINTS:
-            return ExperimentalData(
-                hours=data.hours,
-                series={column: values},
-                units={column: data.units.get(column, "")},
-                metadata=data.metadata.copy(),
-            )
-
-        numeric_values = np.asarray(values, dtype=float)
-        if numeric_values.ndim != 1 or len(numeric_values) != data.size:
-            raise ValueError(f"Некорректные данные для графика '{column}'")
-        if not np.all(np.isfinite(numeric_values)):
-            raise ValueError(f"График '{column}' содержит NaN или Inf")
-
-        # Two extrema per bucket plus both endpoints never exceed the budget.
-        bucket_count = max(1, (MAX_DISPLAY_POINTS - 2) // 2)
-        edges = np.linspace(1, data.size - 1, bucket_count + 1, dtype=int)
-        selected = {0, data.size - 1}
-        for start, end in zip(edges[:-1], edges[1:]):
-            if end <= start:
-                continue
-            bucket = numeric_values[start:end]
-            selected.add(start + int(np.argmin(bucket)))
-            selected.add(start + int(np.argmax(bucket)))
-
-        indices = sorted(selected)
+        """Build a one-column plot view without automatic point reduction."""
         return ExperimentalData(
-            hours=[data.hours[index] for index in indices],
-            series={column: [values[index] for index in indices]},
+            hours=data.hours,
+            series={column: data.series[column]},
             units={column: data.units.get(column, "")},
             metadata=data.metadata.copy(),
         )
